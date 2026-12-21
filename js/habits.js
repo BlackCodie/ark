@@ -8,6 +8,7 @@
    ══════════════════════════════════════════════════════════════════════ */
 import { L, state, view, emit, emitMany, changed, esc, icon, today, shiftDay, fmtDay, uid, toast, haptic, openSheet, closeSheet, topSheet, daysBetween } from './core.js';
 import { habitEditSheet, habitNewSheet } from './more.js';
+import { fromLogs } from './checkin.js';
 
 const WD = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const MONTHS = ['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D'];
@@ -50,6 +51,9 @@ export function renderBoards() {
     <h1>Boards</h1>${reorder ? `<button class="bd-done" data-act="hb-reorder">Done</button>` : `<button class="circle glass" data-act="habit-new" aria-label="New habit">${icon('plus', 20, 2.2)}</button>`}</header>`;
   if (boards.length) H += `<div class="chips scroll1 bd-chips">${['', ...boards].map(b => `<button class="chip${b === board ? ' on' : ''}" data-act="hb-board" data-b="${esc(b)}">${esc(b || 'All')}</button>`).join('')}</div>`;
   if (!v.habits.length) return H + `<div class="card frost empty">No habits yet. Tap + to add one — it goes to ARK on your PC too.</div>`;
+  // What you logged today already shows these done — one tap ticks them all (2026-12-21, "make it faster").
+  const FL = reorder ? [] : fromLogs(v, t);
+  if (FL.length) H += `<button class="ci-logs bd-logs" data-act="ci-fromlogs"><span class="ic">${icon('bolt', 16)}</span><span class="tx"><b>Your logs show ${FL.length} done</b><small>${esc(FL.map(x => x.h.name + ' (' + x.why + ')').join(' · '))}</small></span><span class="go">Tick</span></button>`;
   if (reorder) H += `<p class="sub bd-reo-h">Move habits up or down${boards.length ? ' — one order, shared by every board' : ''}. Tap Done when finished.</p>`;
   H += `<div class="bd-list">` + list.map((h, k) => {
     const c = colorOf(h, v.habits.indexOf(h)), on = doneOn(v, h.id, t);

@@ -17,6 +17,7 @@ import { actions as dailyActions, importHealthLink } from './daily.js';
 import { actions as rebuildActions } from './rebuild.js';
 import { renderBoards, actions as habitActions, onHabitInput, onHabitSearch } from './habits.js';
 import { actions as weatherActions, onWeatherKey } from './weather.js';
+import { actions as checkinActions } from './checkin.js';
 
 applyTheme();
 
@@ -178,7 +179,7 @@ setInterval(tickElapsed, 1000);
 
 /* ── events ── */
 const ACT = {
-  ...viewActions, ...trainActions, ...sheetActions, ...bodyActions, ...moreActions, ...reviewActions, ...doseActions, ...logActions, ...mindActions, ...routineActions, ...hormoneActions, ...systemActions, ...dailyActions, ...habitActions, ...weatherActions, ...rebuildActions,
+  ...viewActions, ...trainActions, ...sheetActions, ...bodyActions, ...moreActions, ...reviewActions, ...doseActions, ...logActions, ...mindActions, ...routineActions, ...hormoneActions, ...systemActions, ...dailyActions, ...habitActions, ...weatherActions, ...rebuildActions, ...checkinActions,
   tab(d) { closeAllSheets(); haptic(); switchTab(d.tab, d.seg); },
   'sheet-close'() { closeSheet(topSheet()); },
 };

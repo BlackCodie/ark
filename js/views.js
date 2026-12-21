@@ -15,6 +15,7 @@ import {
 import { staleNote } from './more.js';
 import { routineCard, routineLine, renderBooks } from './routines.js';
 import { mindLine } from './mind.js';
+import { checkinLine } from './checkin.js';
 
 export const PILLAR = {
   body: ['Body', '#30d158'], mind: ['Mind', '#7d7aff'], income: ['Income', '#ff9f0a'],
@@ -150,7 +151,7 @@ export function renderToday() {
   if (any) {
     if (caState.trusted === null) { caState.trusted = false; checkCa(); }
     const ok = caState.trusted;
-    H += `<section class="welcome frost anywhere"><h3>📲 Open ARK even with the PC off</h3>
+    H += `<section class="welcome frost anywhere"><button class="aw-x" data-act="aw-later" aria-label="Not now — hide for two weeks">Not now</button><h3>📲 Open ARK even with the PC off</h3>
       <p>iPhone keeps an offline copy only of secure (https) apps. ARK has one on GitHub that talks to your PC securely — two steps, once.</p>
       <div class="aw-step${ok ? ' done' : ''}"><b>1</b><div><div class="tt">Trust ARK's certificate${ok ? ' — done ✓' : ''}</div>
         ${ok ? '' : `<div class="sub">Tap Download → Allow. Then Settings → <b>Profile Downloaded</b> → Install. Then Settings → General → About → <b>Certificate Trust Settings</b> → turn on "ARK local certificate". Come back here.</div>
@@ -173,7 +174,7 @@ export function renderToday() {
       ${(() => { const ds = v.workouts.map(w => w.date).sort(), wg = ds.length ? daysBetween(ds[ds.length - 1], t) : null;
         return wg !== null && wg >= 14 ? (wg === gap ? 'Workout targets start near 85% of last time — strength comes back fast.' : `${wg} days since you trained, so workout targets start near 85% of last time.`) : ''; })()}</p>
       <div class="row" style="gap:8px;flex-wrap:wrap">
-        <button class="btn sm btn-prominent" data-act="tab" data-tab="habits">Tick one habit</button>
+        <button class="btn sm btn-prominent" data-act="checkin">Log my day</button>
         <button class="btn sm btn-glass" data-act="weigh-sheet">Weigh in</button>
       </div></section>`;
   } else if (gap === null) {
@@ -185,6 +186,10 @@ export function renderToday() {
   // (with ARK's suggestions for the day under them), quick logging — and everything else as one line each on a single
   // card, a tap away. Habits live on Boards, supplements in Body Arch. Today's numbers are what you logged today.
   H += dayHero(v, t, done, total, weekSessions, pm, s);
+  // 2026-12-21 ("too much to handle daily — make everything easier and faster"): everything logged daily in one sheet.
+  const CI = checkinLine(v, t);
+  H += `<button class="ci-go frost" data-act="checkin"><span class="ci-r">${ringSvg(CI.frac, '#2ee6a6', 44, 5, '')}${CI.n >= CI.of ? `<i>${icon('tick', 16, 3)}</i>` : ''}</span>
+    <span class="tx"><b>Log my day</b><small>${CI.n ? CI.n + ' of ' + CI.of + ' done' : 'Sleep · food · supplements · habits'} · one place, one tap each</small></span><span class="go">${icon('chev', 16)}</span></button>`;
 
   /* ARK's suggestions for the day — each doable from here */
   const items = [];
@@ -379,7 +384,7 @@ function moreList(v, t) {
   return `<section class="list frost more-today">${rows.map(([act, k, c, ic, title, sub]) => `<button class="li" data-act="${act}"${k ? ` data-k="${k}"` : ''} style="--c:${c}"><span class="ic">${esc(ic)}</span><span class="tx"><div class="tt">${esc(title)}</div><div class="st">${esc(sub)}</div></span><span class="chev">${icon('chev', 16)}</span></button>`).join('')}</section>`;
 }
 /** The "open anywhere" card shows on the PC-served copy once it is paired and nothing is waiting to sync. */
-function mv0() { const a = anywhere(); return a && !state.pending.length ? a : null; }
+function mv0() { const a = anywhere(); return a && !state.pending.length && !(Date.now() - (state.settings.awLater || 0) < 14 * 864e5) ? a : null; }
 
 const JICON = { log: '📝', win: '🏆', lesson: '🎓', idea: '💡' };
 /** One journal line; `del` adds a delete button to notes (not to the PC's automatic entries). */
@@ -445,6 +450,34 @@ export function renderHabits() {
   return H;
 }
 
+/** One skill in full — what each Grow row opens. */
+function skillCardHtml(s, v, t) {
+  const col = pillarColor(s.cat, v);
+      const streak = L.streakFromDays(s.days, t);
+      const next = (s.milestones || []).find(m => !m.done);
+      const pips = s.kind === 'custom' ? `<span class="pips" style="--c:${col}">${[1, 2, 3, 4, 5].map(i => `<i class="${i <= (s.level || 0) ? 'c' : i <= (s.target || 0) ? 't' : ''}"></i>`).join('')}</span>` : '';
+  return `<section class="card frost" style="--c:${col}">
+        <div class="row" style="margin-bottom:6px"><b style="font-size:1.05rem;flex:1;min-width:0">${esc(s.name)}</b>${pips}</div>
+        ${s.kind === 'custom' ? `<div class="sub">${LEVELS[s.level || 0]} → ${LEVELS[s.target || 5]}</div>` : `<div class="sub">From the ARK tree</div>`}
+        <div class="row num" style="gap:14px;margin:12px 0 4px;font-size:.88rem">
+          <span><b>${s.count}</b> <span class="sub">session${s.count === 1 ? '' : 's'}</span></span><span><b>${fmtMins(s.mins)}</b></span>
+          ${streak > 1 ? `<span style="color:var(--orange);font-weight:700">🔥 ${streak}</span>` : ''}
+          <span class="spacer"></span><span class="sub">${s.last ? (L.dayKey(new Date(s.last)) === t ? 'today' : fmtDay(L.dayKey(new Date(s.last)), { day: 'numeric', month: 'short' })) : s.ev && s.ev.last ? fmtDay(s.ev.last, { day: 'numeric', month: 'short' }) : 'never'}</span></div>
+        ${s.ev && s.ev.label ? `<div class="sub" style="margin-top:4px">In your records: ${esc(s.ev.label)}</div>` : ''}
+        ${next ? `<div class="sub" style="margin:8px 0 2px"><span class="eyebrow" style="margin-right:6px">Next</span><span style="color:var(--t1)">${esc(next.t)}</span></div>` : ''}
+        ${(s.milestones || []).length ? `<div style="margin-top:8px">${s.milestones.map((m, i) =>
+          `<button class="ms${m.done ? ' on' : ''}" data-act="skill-ms" data-skill="${esc(s.id)}" data-i="${i}" data-done="${m.done ? 0 : 1}"><span class="mc">${m.done ? icon('tick', 14, 3) : ''}</span>${esc(m.t)}</button>`).join('')}</div>` : ''}
+        ${s.kind === 'custom' ? `<div class="row" style="margin-top:10px;gap:10px"><span class="eyebrow" style="flex:1">Level · self-assessed</span>
+          <button class="circle sm btn-glass" data-act="skill-level" data-skill="${esc(s.id)}" data-d="-1" ${(s.level || 0) <= 0 ? 'disabled' : ''} aria-label="Level down">${icon('minus', 15)}</button>
+          <b style="min-width:92px;text-align:center;font-size:.86rem">${LEVELS[s.level || 0]}</b>
+          <button class="circle sm btn-glass" data-act="skill-level" data-skill="${esc(s.id)}" data-d="1" ${(s.level || 0) >= 5 ? 'disabled' : ''} aria-label="Level up">${icon('plus', 15)}</button></div>` : ''}
+        <button class="btn sm btn-tint" style="margin-top:12px;--accent:${col}" data-act="practice-sheet" data-skill="${esc(s.id)}">${icon('timer', 16)} Log practice</button>
+      </section>`;
+}
+function skillSheet(id) {
+  openSheet({ id: 'skill', title: '', render: () => { const v = view(), s = v.skills.find(x => x.id === id); return s ? skillCardHtml(s, v, today()) : '<div class="empty">This skill is gone.</div>'; } });
+}
+
 /* ══════════════ GROW ══════════════ */
 const LEVELS = ['Untrained', 'Novice', 'Competent', 'Proficient', 'Advanced', 'Expert'];
 export function renderGrow() {
@@ -477,28 +510,16 @@ export function renderGrow() {
     const sk = v.skills.filter(s => s.status !== 'archived');
     const add = `<button class="btn btn-tint block" style="--accent:#bf5af2;margin-bottom:12px" data-act="skill-new">${icon('plus', 17)} New skill</button>`;
     if (!sk.length) return H + add + `<div class="card frost empty">No skills in play yet. Add one above, or mark a tree skill as Training.</div>`;
-    return H + add + `<div class="stack">` + sk.map(s => {
-      const col = pillarColor(s.cat, v);
-      const streak = L.streakFromDays(s.days, t);
-      const next = (s.milestones || []).find(m => !m.done);
-      const pips = s.kind === 'custom' ? `<span class="pips" style="--c:${col}">${[1, 2, 3, 4, 5].map(i => `<i class="${i <= (s.level || 0) ? 'c' : i <= (s.target || 0) ? 't' : ''}"></i>`).join('')}</span>` : '';
-      return `<section class="card frost" style="--c:${col}">
-        <div class="row" style="margin-bottom:6px"><b style="font-size:1.05rem;flex:1;min-width:0">${esc(s.name)}</b>${pips}</div>
-        ${s.kind === 'custom' ? `<div class="sub">${LEVELS[s.level || 0]} → ${LEVELS[s.target || 5]}</div>` : `<div class="sub">From the ARK tree</div>`}
-        <div class="row num" style="gap:14px;margin:12px 0 4px;font-size:.88rem">
-          <span><b>${s.count}</b> <span class="sub">session${s.count === 1 ? '' : 's'}</span></span><span><b>${fmtMins(s.mins)}</b></span>
-          ${streak > 1 ? `<span style="color:var(--orange);font-weight:700">🔥 ${streak}</span>` : ''}
-          <span class="spacer"></span><span class="sub">${s.last ? (L.dayKey(new Date(s.last)) === t ? 'today' : fmtDay(L.dayKey(new Date(s.last)), { day: 'numeric', month: 'short' })) : 'never'}</span></div>
-        ${next ? `<div class="sub" style="margin:8px 0 2px"><span class="eyebrow" style="margin-right:6px">Next</span><span style="color:var(--t1)">${esc(next.t)}</span></div>` : ''}
-        ${(s.milestones || []).length ? `<div style="margin-top:8px">${s.milestones.map((m, i) =>
-          `<button class="ms${m.done ? ' on' : ''}" data-act="skill-ms" data-skill="${esc(s.id)}" data-i="${i}" data-done="${m.done ? 0 : 1}"><span class="mc">${m.done ? icon('tick', 14, 3) : ''}</span>${esc(m.t)}</button>`).join('')}</div>` : ''}
-        ${s.kind === 'custom' ? `<div class="row" style="margin-top:10px;gap:10px"><span class="eyebrow" style="flex:1">Level · self-assessed</span>
-          <button class="circle sm btn-glass" data-act="skill-level" data-skill="${esc(s.id)}" data-d="-1" ${(s.level || 0) <= 0 ? 'disabled' : ''} aria-label="Level down">${icon('minus', 15)}</button>
-          <b style="min-width:92px;text-align:center;font-size:.86rem">${LEVELS[s.level || 0]}</b>
-          <button class="circle sm btn-glass" data-act="skill-level" data-skill="${esc(s.id)}" data-d="1" ${(s.level || 0) >= 5 ? 'disabled' : ''} aria-label="Level up">${icon('plus', 15)}</button></div>` : ''}
-        <button class="btn sm btn-tint" style="margin-top:12px;--accent:${col}" data-act="practice-sheet" data-skill="${esc(s.id)}">${icon('timer', 16)} Log practice</button>
-      </section>`;
-    }).join('') + `</div>`;
+    // 2026-12-21: one line per skill (the whole card is a tap away) — 13 tall cards made Grow a long scroll.
+    return H + add + `<section class="list frost sk-list">` + sk.map(s => {
+      const col = pillarColor(s.cat, v), streak = L.streakFromDays(s.days, t);
+      const lk = s.last ? L.dayKey(new Date(s.last)) : '', ev = (s.ev && s.ev.last) || '', last = lk > ev ? lk : ev;
+      const when = last ? (last === t ? 'today' : fmtDay(last, { day: 'numeric', month: 'short' })) : '';
+      const stat = s.count ? s.count + ' session' + (s.count === 1 ? '' : 's') + ' · ' + fmtMins(s.mins) : s.ev && s.ev.label ? s.ev.label : 'Not practiced yet';
+      return `<div class="sk-row" style="--c:${col}"><button class="sk-main" data-act="skill-open" data-skill="${esc(s.id)}"><span class="sk-dot"></span>
+          <span class="tx"><b>${esc(s.name)}</b><small>${esc(stat)}${when ? ' · ' + esc(when) : ''}${streak > 1 ? ' · 🔥 ' + streak : ''}</small></span></button>
+        <button class="sk-go" data-act="practice-sheet" data-skill="${esc(s.id)}" aria-label="Log practice: ${esc(s.name)}">${icon('timer', 17)}</button></div>`;
+    }).join('') + `</section>`;
   }
 
   const act = v.goals.filter(g => g.status === 'active').sort((a, b) => (a.priority || 2) - (b.priority || 2));
@@ -590,6 +611,8 @@ export const actions = {
     const go = () => { const el = document.getElementById('ba-mind'); if (el) window.scrollTo({ top: window.scrollY + el.getBoundingClientRect().top - 70, behavior: 'instant' }); };
     [120, 450].forEach(ms => setTimeout(go, ms));
   },
+  'aw-later'() { haptic(); state.settings.awLater = Date.now(); changed({ now: true }); toast('Hidden for two weeks'); },
+  'skill-open'(d) { haptic(); skillSheet(d.skill); },
   'ca-recheck'() { haptic(); caState.trusted = null; checkCa().then(() => toast(caState.trusted ? 'Certificate trusted ✓' : 'Not trusted yet — finish the steps in Settings')); },
   'tree-set'(d) {
     const cur = ((view().tree || []).flatMap(p => p.skills).find(s => s.id === d.skill) || {}).status;
