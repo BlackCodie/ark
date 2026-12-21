@@ -523,7 +523,7 @@ function sections(v) {
     const look = SEC_LOOK[id] || ['hex', '#40c8e0'];
     const sub = on ? esc(k) : String(sum || '').split(' · ').map(x => '<i>' + esc(x) + '</i>').join('');
     const hd = `<button class="ba-hd" data-act="ba-toggle" data-sec="${id}" aria-expanded="${on}" style="--ac:${look[1]}">
-      <span class="ba-ic">${icon(look[0], 19)}</span><span class="t"><h2>${title}</h2><span class="s">${sub}</span></span>${icon('chev', 18)}</button>`;
+      <span class="ba-ic">${icon(look[0], 19)}</span><span class="t"><h2>${title}</h2><span class="s">${sub}</span></span><span class="ba-cv">${icon('chev', 18)}</span></button>`;
     out[id] = `<section class="ba-sec${on ? ' open' : fill[id] || ''}" id="${id}">${hd}
       ${on ? `<div class="ba-bd">${fn(v)}</div>` : ''}</section>`;
   });
@@ -544,24 +544,73 @@ export function patchBodyArch() {
   // height — off screen it would count as the 900 px placeholder and throw the page up or down on every tap
   // (+½ h sleep, a vitamin). So each rebuilt section keeps its old height, and the control you tapped (else the
   // section at the top of the screen) is put back exactly where it was.
-  const anchor = keepAnchor();
+  const anchor = keepAnchor(), fold = folding, jump = jumping;
+  folding = null; jumping = null;
+  const before = fold ? rects() : null;
   let scan = false;
   Object.keys(next).forEach(id => {
     if (next[id] === lastSecs[id]) return;
     const el = document.getElementById(id);
     if (!el) return;
-    const bd = el.querySelector(':scope > .ba-bd'), h = bd ? Math.round(bd.getBoundingClientRect().height) : 0;
     el.outerHTML = next[id];
-    const nb = h ? document.querySelector('#' + id + ' > .ba-bd') : null;
-    if (nb) nb.style.containIntrinsicSize = 'auto ' + h + 'px';
     if (id === 'ba-scan') scan = true;
   });
   lastSecs = next;
   const lbl = allOpen() ? 'Fold all' : 'Open all';
   document.querySelectorAll('.jump .all').forEach(b => { b.textContent = lbl; });
   if (scan) mountFigure(); else paint();
+  if (jump) { glideTo(jump); return true; }
   holdAnchor(anchor);
+  if (fold) slide(before, fold);
   return true;
+}
+/* Folding and unfolding (2026-12-21, "a bit buggy how you interact with the cards… make it smoother"): opening a card
+   used to re-flow the grid in one frame — the card beside it jumped to full width, the ones below swapped places —
+   and the content appeared at once. Now every card that moved glides from where it was (transform only), and a
+   section that opened fades in. Logging inside a section never animates: it keeps the page still as before. */
+let folding = null, jumping = null;
+function rects() {
+  const o = {};
+  document.querySelectorAll('.ba-secs > .ba-sec').forEach(s => { const r = s.getBoundingClientRect(); o[s.id] = { x: r.left, y: r.top }; });
+  return o;
+}
+function slide(before, ids) {
+  if (!before || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const after = rects();
+  Object.keys(after).forEach(id => {
+    const el = document.getElementById(id), a = before[id], b = after[id];
+    if (!el || !a) return;
+    if (ids.includes(id) && el.classList.contains('open')) { const bd = el.querySelector(':scope > .ba-bd'); if (bd) bd.classList.add('enter'); return; }
+    const dx = a.x - b.x, dy = a.y - b.y;
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+    if (Math.abs(dy) > window.innerHeight) return;          // far off screen: nothing to watch
+    el.style.transition = 'none'; el.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      el.style.transition = 'transform .34s cubic-bezier(.2,.8,.2,1)'; el.style.transform = '';
+      setTimeout(() => { el.style.transition = ''; }, 380);
+    }));
+  });
+}
+/* Go to a section and land on it: re-aimed every frame, because sections above it can still change height while the
+   page moves (the figure mounts, a chart lays out). A plain smooth scrollIntoView stopped short — "Supplements" landed
+   1,700 px off — and the hold that keeps the page still after a tap undid jumps to a folded section entirely. */
+function glideTo(id) {
+  if (hold) hold.stop();
+  const el = document.getElementById(id); if (!el) return;
+  const off = () => (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-t')) || 0) + 60;
+  const target = () => Math.max(0, Math.min(el.getBoundingClientRect().top + window.scrollY - off(), document.documentElement.scrollHeight - window.innerHeight));
+  let stop = false; const quit = () => { stop = true; };
+  ['touchstart', 'wheel'].forEach(t => window.addEventListener(t, quit, { capture: true, passive: true, once: true }));
+  const y0 = window.scrollY, t0 = performance.now(), D = Math.min(650, 260 + Math.abs(target() - y0) / 12);
+  const step = now => {
+    if (stop) return;
+    const p = Math.min(1, (now - t0) / D), e = 1 - Math.pow(1 - p, 3);
+    window.scrollTo({ top: y0 + (target() - y0) * e, behavior: 'instant' });
+    if (p < 1) requestAnimationFrame(step);
+    else [120, 360].forEach(ms => setTimeout(() => { if (!stop && Math.abs(target() - window.scrollY) > 1) window.scrollTo({ top: target(), behavior: 'instant' }); }, ms));
+  };
+  requestAnimationFrame(step);
+  document.querySelectorAll('.jump button').forEach(b => b.classList.toggle('on', b.dataset.sec === id));
 }
 /* What you last tapped in Body Arch, as a selector that finds its rebuilt copy. */
 let lastTap = null, lastTapAt = 0;
@@ -1043,19 +1092,20 @@ export const actions = {
     if (!confirm('Delete this lab result? ARK on your PC keeps a copy you can restore.')) return;
     emitUndoable('bloodwork.del', { id: d.id }, 'Result deleted');
   },
-  'ba-toggle'(d) { const o = baOpen(); o[d.sec] = !isOpen(d.sec); haptic(); changed({ now: true }); },
+  'ba-toggle'(d) { const o = baOpen(); o[d.sec] = !isOpen(d.sec); folding = [d.sec]; haptic(); changed({ now: true }); },
   'ba-all'() {
     const o = baOpen(), all = allOpen();
     SECTIONS.forEach(x => { o[x[0]] = !all; }); if (all) o['ba-scan'] = true;
-    haptic(); changed({ now: true });
+    folding = SECTIONS.map(x => x[0]); haptic(); changed({ now: true });
   },
   'ba-jump'(d) {
     const o = baOpen();
-    if (!isOpen(d.sec)) { o[d.sec] = true; changed({ now: true }); setTimeout(() => actions['ba-jump'](d), 60); return; }
-    const el = document.getElementById(d.sec);
-    if (!el) { state.tab = 'body'; changed(); return; }
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    document.querySelectorAll('.jump button').forEach(b => b.classList.toggle('on', b.dataset.sec === d.sec));
+    if (!document.getElementById(d.sec)) { state.tab = 'body'; changed(); return; }
+    if (!isOpen(d.sec)) {   // glides once it is built (patchBodyArch); the timer covers a full redraw
+      o[d.sec] = true; jumping = d.sec; changed({ now: true });
+      setTimeout(() => { if (jumping === d.sec) { jumping = null; glideTo(d.sec); } }, 250); return;
+    }
+    glideTo(d.sec);
   },
   'ba-face'(d) { ui.face = d.face; haptic(); changed(); },
   'ba-mode'(d) { ui.mode = d.mode; haptic(); changed(); },

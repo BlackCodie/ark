@@ -1552,6 +1552,7 @@ exports.exerciseHistory = exerciseHistory;
 exports.clockHours = clockHours;
 exports.looseNum = looseNum;
 exports.healthPatches = healthPatches;
+exports.healthFill = healthFill;
 exports.healthPatch = healthPatch;
 exports.parseHealthHash = parseHealthHash;
 /**
@@ -1712,6 +1713,11 @@ function looseNum(v) {
 function healthPatches(p, now = new Date()) {
     const data = (p && typeof p.data === 'object' && p.data);
     const metrics = data && Array.isArray(data.metrics) ? data.metrics : null;
+    // The phone's reader of a Health export (mobile/health-worker.js) sends one flat object per day.
+    if (p && Array.isArray(p.days)) {
+        return (p.days).filter(d => d && typeof d === 'object' && typeof d.date === 'string')
+            .map(d => healthPatch(d, now)).filter(h => Object.keys(h.fields).length || h.weightKg !== null);
+    }
     if (!metrics) {
         const today = healthPatch(p, now);
         // A morning Shortcut can only send complete totals for YESTERDAY (steps, energy, exercise, daylight).
@@ -1810,6 +1816,16 @@ function healthPatches(p, now = new Date()) {
         delete d._wakeFull;
         return healthPatch(d, now);
     }).filter(h => Object.keys(h.fields).length || h.weightKg !== null);
+}
+/**
+ * A history import only fills gaps (payload `fill: true`): a field you already logged that day — or a weigh-in on
+ * that day — is kept, never replaced by Health's value. A stored 0 counts as not logged, as everywhere in ARK.
+ */
+function healthFill(h, have, hasWeight) {
+    const fields = {};
+    Object.keys(h.fields).forEach(k => { const v = have ? have[k] : undefined; if (v == null || v === '' || v === 0)
+        fields[k] = h.fields[k]; });
+    return { ...h, fields, weightKg: hasWeight ? null : h.weightKg };
 }
 /**
  * Map an Apple Health export (sent by an iOS Shortcut) onto one day's vitals
@@ -8413,7 +8429,8 @@ function applyEvent(s, e) {
             return;
         }
         case 'health.import': {
-            (0, gym_1.healthPatches)(d.payload || {}, new Date(e.ts)).forEach(h => {
+            (0, gym_1.healthPatches)(d.payload || {}, new Date(e.ts)).forEach(h0 => {
+                const h = d.payload && d.payload.fill ? (0, gym_1.healthFill)(h0, s.bio[h0.day], s.weights[h0.day] != null) : h0;
                 if (Object.keys(h.fields).length)
                     applyEvent(s, { id: e.id + ':bio:' + h.day, ts: e.ts, type: 'bio.set', data: { day: h.day, fields: h.fields } });
                 if (h.weightKg !== null)

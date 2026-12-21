@@ -280,9 +280,13 @@ function dueTag(due, t) {
   if (!due) return '';
   const d = daysBetween(t, due);
   const txt = d === 0 ? 'Today' : d === 1 ? 'Tomorrow' : d === -1 ? 'Yesterday' : fmtDay(due, { weekday: 'short', day: 'numeric', month: 'short' });
-  return `<span class="nt-tag ${d < 0 ? 'red' : d === 0 ? 'orange' : d === 1 ? 'blue' : 'gray'}">${icon('cal', 11)}${txt}</span>`;
+  return `<span class="tk-due ${d < 0 ? 'late' : d === 0 ? 'today' : d === 1 ? 'soon' : ''}">${icon('cal', 11)}${d < 0 ? 'Late · ' : ''}${txt}</span>`;
 }
 const tasksOf = v => (v.tasks || []).map(L.cleanTask).filter(Boolean);
+/* Cleaner tasks (2026-12-21, "I don't like the UI and design, make something cleaner"): a plain title with one line of
+   counts, a small segmented control, rows with a round check and one quiet line of details (due, ★), and an
+   "Add a task" row. Same views, same task page, same events — only the look changed. ARK's suggestions fold
+   to one line until you open them. */
 function tasksCard(v, t, sugg) {
   const all = tasksOf(v), T = L.tasksForToday(all, t, iso => L.dayKey(new Date(iso)));
   const vw = state.settings.taskView || 'open';
@@ -290,26 +294,28 @@ function tasksCard(v, t, sugg) {
   const list = vw === 'done' ? done : vw === 'starred' ? T.open.filter(x => x.pri) : [...T.open, ...T.doneToday];
   const n = { open: T.open.length, starred: T.open.filter(x => x.pri).length, done: done.length };
   const hhmm = iso => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  const row = x => `<div class="nt-row${x.done ? ' done' : ''}${taskPop === x.id ? ' pop' : ''}">
-      <button class="nt-ck" data-act="task-toggle" data-id="${esc(x.id)}" aria-pressed="${x.done}" aria-label="${esc(x.t)} — mark ${x.done ? 'not done' : 'done'}">${icon('tick', 12, 3.4)}</button>
-      <button class="nt-t" data-act="task-open" data-id="${esc(x.id)}" aria-label="Open ${esc(x.t)}"><span class="nt-name">${esc(x.t)}</span>
-        <span class="nt-props">${x.pri ? `<span class="nt-tag yellow">${icon('star', 11)}Priority</span>` : ''}${x.done ? `<span class="nt-meta">${L.dayKey(new Date(x.doneAt)) === t ? 'Done ' + hhmm(x.doneAt) : 'Done ' + fmtDay(L.dayKey(new Date(x.doneAt)), { day: 'numeric', month: 'short' })}</span>` : dueTag(x.due, t)}</span></button>
+  const row = x => {
+    const dd = x.done ? L.dayKey(new Date(x.doneAt)) : '';
+    const meta = (x.pri ? `<span class="tk-star" aria-label="Priority">${icon('star', 12)}</span>` : '')
+      + (x.done ? `<span>${dd === t ? 'Done ' + hhmm(x.doneAt) : 'Done ' + fmtDay(dd, { day: 'numeric', month: 'short' })}</span>` : dueTag(x.due, t));
+    return `<div class="tk-row${x.done ? ' done' : ''}${x.pri ? ' pri' : ''}${taskPop === x.id ? ' pop' : ''}">
+      <button class="tk-ck" data-act="task-toggle" data-id="${esc(x.id)}" aria-pressed="${x.done}" aria-label="${esc(x.t)} — mark ${x.done ? 'not done' : 'done'}">${icon('tick', 13, 3.2)}</button>
+      <button class="tk-t" data-act="task-open" data-id="${esc(x.id)}" aria-label="Open ${esc(x.t)}"><span class="tk-name">${esc(x.t)}</span>${meta ? `<span class="tk-meta">${meta}</span>` : ''}</button>
     </div>`;
-  const empty = vw === 'done' ? 'Nothing finished in the last two weeks.' : vw === 'starred' ? 'Nothing starred — open a task and give it Priority.' : 'Nothing to do. Add a task below — it shows on every device.';
-  const sugOpen = state.settings.taskSug !== false, S = sugg.slice(0, 4);
-  const out = `<section class="card frost tasks notion">
-    <div class="nt-head">
-      <span class="nt-icon" aria-hidden="true">☑️</span>
-      <div class="nt-hd"><h3 class="nt-title">Tasks</h3><div class="nt-sub">${n.open} open${T.doneToday.length ? ' · ' + T.doneToday.length + ' done today' : ''}${T.overdue ? ' · <b>' + T.overdue + ' late</b>' : ''} · on every device</div></div>
-      <div class="nt-ring">${ringSvg(T.open.length + T.doneToday.length ? T.doneToday.length / (T.open.length + T.doneToday.length) : 0, '#2f9bf0', 38, 4, '')}</div>
-    </div>
-    <div class="nt-views" role="tablist">${TASK_VIEWS.map(([k, l, ic]) => `<button class="${vw === k ? 'on' : ''}" role="tab" aria-selected="${vw === k}" data-act="task-view" data-v="${k}">${icon(ic, 13)}${l}<small>${n[k] || ''}</small></button>`).join('')}</div>
-    <div class="nt-list">${list.length ? list.map(row).join('') : `<div class="nt-empty">${empty}</div>`}</div>
-    ${vw !== 'done' ? `<label class="nt-new"><span class="nt-plus">${icon('plus', 15, 2.2)}</span><input class="tk-in" data-task-in maxlength="140" placeholder="New task" enterkeyhint="done" autocomplete="off" aria-label="New task"><button class="nt-go" data-act="task-add">Add</button></label>` : ''}
-    ${S.length ? `<button class="nt-toggle${sugOpen ? ' open' : ''}" data-act="task-sug" aria-expanded="${sugOpen}">${icon('chev', 13)}ARK suggests <small>${S.length}</small></button>
-      ${sugOpen ? `<div class="nt-sugs">${S.map(it => `<div class="nt-sug" style="--c:${it.c}"><button class="nt-s" ${it.act ? `data-act="${it.act}"` : 'disabled'} ${it.tab ? `data-tab="${it.tab}"` : ''} ${it.seg ? `data-seg="${it.seg}"` : ''} ${it.skill ? `data-skill="${esc(it.skill)}"` : ''}>
+  };
+  const empty = vw === 'done' ? 'Nothing finished in the last two weeks.' : vw === 'starred' ? 'Nothing starred. Open a task to give it priority.' : 'All clear. Add a task — it shows on every device.';
+  const sugOpen = state.settings.taskSug === true, S = sugg.slice(0, 4);
+  const sub = vw === 'done' ? n.done + ' finished · last 2 weeks'
+    : (n.open ? n.open + ' to do' : 'Nothing to do') + (T.doneToday.length ? ' · ' + T.doneToday.length + ' done today' : '') + (T.overdue ? ` · <b>${T.overdue} late</b>` : '');
+  const out = `<section class="card frost tasks tk">
+    <div class="tk-head"><h3>Tasks</h3><span class="tk-sub">${sub}</span></div>
+    <div class="tk-seg" role="tablist">${TASK_VIEWS.map(([k, l]) => `<button class="${vw === k ? 'on' : ''}" role="tab" aria-selected="${vw === k}" data-act="task-view" data-v="${k}">${l}${n[k] ? `<small>${n[k]}</small>` : ''}</button>`).join('')}</div>
+    <div class="tk-list">${list.length ? list.map(row).join('') : `<div class="tk-empty">${empty}</div>`}
+    ${vw !== 'done' ? `<label class="tk-new"><span class="tk-plus">${icon('plus', 14, 2.4)}</span><input class="tk-in" data-task-in maxlength="140" placeholder="Add a task" enterkeyhint="done" autocomplete="off" aria-label="New task"><button class="tk-go" data-act="task-add">Add</button></label>` : ''}</div>
+    ${S.length ? `<button class="tk-sugt${sugOpen ? ' open' : ''}" data-act="task-sug" aria-expanded="${sugOpen}"><span>${icon('bolt', 13)}ARK suggests</span><small>${S.length}</small>${icon('chev', 14)}</button>
+      ${sugOpen ? `<div class="tk-sugs">${S.map(it => `<div class="tk-sug" style="--c:${it.c}"><button class="tk-s" ${it.act ? `data-act="${it.act}"` : 'disabled'} ${it.tab ? `data-tab="${it.tab}"` : ''} ${it.seg ? `data-seg="${it.seg}"` : ''} ${it.skill ? `data-skill="${esc(it.skill)}"` : ''}>
           <span class="ic">${icon(it.ic, 14)}</span><span class="tx"><b>${esc(it.t)}</b><small>${esc(it.st)}</small></span></button>
-          <button class="nt-sadd" data-act="task-add-text" data-t="${esc(it.t)}" aria-label="Add “${esc(it.t)}” as a task">${icon('plus', 13, 2.4)}</button></div>`).join('')}</div>` : ''}` : ''}
+          <button class="tk-sadd" data-act="task-add-text" data-t="${esc(it.t)}" aria-label="Add “${esc(it.t)}” as a task">${icon('plus', 14, 2.4)}</button></div>`).join('')}</div>` : ''}` : ''}
   </section>`;
   taskPop = '';
   return out;
@@ -590,7 +596,7 @@ export const actions = {
     emit('task.set', { id: x.id, fields: { done: !x.done } });
   },
   'task-view'(d) { haptic(); state.settings.taskView = d.v; changed({ now: true }); },
-  'task-sug'() { state.settings.taskSug = state.settings.taskSug === false; changed({ now: true }); },
+  'task-sug'() { state.settings.taskSug = state.settings.taskSug !== true; haptic(); changed({ now: true }); },
   'task-add-text'(d) { haptic(); emit('task.add', { task: { id: 't' + uid(), t: String(d.t || '').slice(0, 140), at: new Date().toISOString(), done: false, pri: false, due: today() } }); toast('Added to your tasks'); },
   'task-open'(d) { haptic(); taskSheet(d.id); },
   'task-status'(d) { haptic(); if (d.v === '1') taskPop = d.id; emit('task.set', { id: d.id, fields: { done: d.v === '1' } }); },

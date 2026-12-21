@@ -5,7 +5,7 @@
    Every change is still an event the PC applies (logic/src/sync.ts).
    ══════════════════════════════════════════════════════════════════════ */
 import {
-  L, state, view, emit, emitUndoable, dropPending, changed, esc, icon, today, fmt1, fmtDay, fmtMins, ago,
+  L, state, view, rawView, emit, emitMany, emitUndoable, dropPending, changed, esc, icon, today, fmt1, fmtDay, fmtMins, ago,
   openSheet, closeSheet, topSheet, toast, haptic, hubBase, syncNow, copyText, applyTheme, pcAgeMin, pcAsOf,
 } from './core.js';
 import { PILLAR, pillarColor } from './views.js';
@@ -197,9 +197,84 @@ async function loadHealthKey() {
   return healthKey;
 }
 const healthUrl = () => hubBase() + '/api/health' + (healthKey ? '?key=' + healthKey : '');
-let hTab = 'link';
+let hTab = 'file';
+/* ── The Health export (2026-12-21, "find a way to connect Apple Health that's easy — the other methods do not work").
+   No Shortcut to build and no app to buy: the Health app's own "Export All Health Data" file, picked here. The worker
+   (health-worker.js) streams it on the phone and adds up one value per day; only the gaps in your days are filled —
+   anything you logged stays — and it goes to the PC as ordinary health.import events (31 days each). ── */
+const hx = { phase: 'idle', progress: 0, res: null, range: '365', sent: 0, err: '' };
+const RANGES = [['90', '90 days'], ['365', '1 year'], ['all', 'Everything']];
+const HX_LBL = { sleep: 'Sleep', deep: 'Deep sleep', rem: 'REM', hrv: 'HRV', rhr: 'Resting HR', steps: 'Steps', active: 'Active energy', exmin: 'Exercise minutes',
+  daylight: 'Daylight', vo2: 'VO₂max', bed: 'Bedtime', wake: 'Wake time', mindful: 'Mindful minutes', resp: 'Breathing rate', cal: 'Calories eaten', weight: 'Weigh-ins' };
+/* What would be added for the chosen range: days with at least one new value, and how many of each field. */
+function hxPlan() {
+  const R = hx.res; if (!R) return null;
+  const v = rawView(), t = today(), w = (view().weights) || {};
+  const from = hx.range === 'all' ? '' : L.dayKey(new Date(Date.now() - Number(hx.range) * 864e5));
+  const days = R.days.filter(d => d.date >= from && d.date <= t);
+  const per = {}; let n = 0; const keep = [];
+  L.healthPatches({ days, fill: true }).forEach(h0 => {
+    const h = L.healthFill(h0, (v.bio || {})[h0.day], w[h0.day] != null);
+    const k = Object.keys(h.fields); if (!k.length && h.weightKg === null) return;
+    k.forEach(f => { per[f] = (per[f] || 0) + 1; }); if (h.weightKg !== null) per.weight = (per.weight || 0) + 1;
+    n++; keep.push(h.day);
+  });
+  const set = new Set(keep);
+  return { n, per, days: days.filter(d => set.has(d.date)) };
+}
+function hxRead(file) {
+  if (!file) return;
+  hx.phase = 'reading'; hx.progress = 0; hx.res = null; hx.err = ''; hx.name = file.name; hx.size = file.size;
+  hxRefresh();
+  let wk;
+  try { wk = new Worker('health-worker.js'); } catch (e) { hx.phase = 'error'; hx.err = 'This browser cannot read files in the background.'; hxRefresh(); return; }
+  let last = 0;
+  wk.onmessage = e => {
+    const m = e.data || {};
+    if (m.progress != null) { hx.progress = m.progress; const now = Date.now(); if (now - last > 400) { last = now; hxRefresh(); } return; }
+    wk.terminate();
+    if (m.error) { hx.phase = 'error'; hx.err = m.error; }
+    else if (!m.done || !m.done.days.length) { hx.phase = 'error'; hx.err = 'Nothing ARK uses was in that file — is it the Health app\'s export?'; }
+    else { hx.phase = 'ready'; hx.res = m.done; haptic(); }
+    hxRefresh();
+  };
+  wk.onerror = e => { wk.terminate(); hx.phase = 'error'; hx.err = (e && e.message) || 'Could not read the file.'; hxRefresh(); };
+  wk.postMessage({ file });
+}
+function hxRefresh() { const s0 = topSheet(); if (s0 && s0.id === 'health') s0.refresh(); }
+document.addEventListener('change', e => { const el = e.target; if (el && el.matches && el.matches('[data-health-file]')) hxRead(el.files && el.files[0]); });
+const MB = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.max(1, Math.round(n / 1e6)) + ' MB';
+function hxPane() {
+  const pick = (lbl, cls = 'btn-prominent') => `<label class="btn ${cls} block hx-pick">${icon('heart', 16)} ${lbl}<input type="file" data-health-file accept=".zip,.xml,application/zip,application/x-zip-compressed,text/xml" hidden></label>`;
+  if (hx.phase === 'reading') return `<section class="card frost hx-box"><b>Reading your Health data…</b><div class="sub">${esc(hx.name || '')} · ${MB(hx.size || 0)} — it stays on this phone</div>
+      <div class="hx-bar"><i style="width:${Math.round(hx.progress * 100)}%"></i></div><div class="sub num">${Math.round(hx.progress * 100)} %</div></section>`;
+  if (hx.phase === 'sent') return `<section class="card frost hx-box ok"><span class="ic-dot" style="--c:#30d158">${icon('tick', 16, 2.6)}</span><b>${hx.sent} days sent to ARK</b>
+      <div class="sub">Synced through GitHub — your PC adds them the next time it is on. Readiness, sleep and HRV use them from then.</div></section>
+      <p class="sub" style="line-height:1.5">Want fresh numbers later? Export again and pick the new file — only what is new gets added. Weekly is plenty. For a hands-free daily upload, use the Shortcut tab.</p>
+      ${pick('Choose another export', 'btn-glass')}`;
+  if (hx.phase === 'ready') {
+    const P = hxPlan(), R = hx.res;
+    const rows = Object.keys(HX_LBL).filter(k => P.per[k]).map(k => `<div class="li"><span class="tx"><div class="tt">${HX_LBL[k]}</div></span><b class="num">${P.per[k]} ${k === 'weight' ? '' : P.per[k] === 1 ? 'day' : 'days'}</b></div>`).join('');
+    return `<section class="card frost hx-box"><b>${R.days.length} days in your Health data</b><div class="sub">${esc(fmtDay(R.days[0].date, { day: 'numeric', month: 'short', year: 'numeric' }))} – ${esc(fmtDay(R.days[R.days.length - 1].date, { day: 'numeric', month: 'short', year: 'numeric' }))}</div></section>
+      <div class="seg" style="margin:12px 0">${RANGES.map(([k, l]) => `<button class="${hx.range === k ? 'on' : ''}" data-act="hx-range" data-v="${k}">${l}</button>`).join('')}</div>
+      ${P.n ? `<button class="btn btn-prominent block" data-act="hx-send">Add ${P.n} day${P.n === 1 ? '' : 's'} to ARK</button>
+        <p class="sub" style="line-height:1.5;margin:10px 2px 4px">Only empty days and fields are filled. Anything you logged yourself stays exactly as it is.</p>
+        <div class="grp-h">New for ARK</div><section class="list frost">${rows}</section>`
+        : `<p class="sub" style="line-height:1.5">Nothing new in this range — ARK already has these days.</p>`}
+      <div style="margin-top:10px">${pick('Choose a different file', 'btn-glass')}</div>`;
+  }
+  return `<p class="sub" style="line-height:1.55;margin:0 0 10px"><b>The easy way.</b> No Shortcut to build, no app to buy — it brings in your sleep, HRV, resting heart rate, steps, weight and more, for as far back as Health has them.</p>
+    <ol class="steps">
+      <li><span>Open the <b>Health</b> app → tap your <b>picture</b> (top right) → <b>Export All Health Data</b> → <b>Export</b>. It can take a minute.</span></li>
+      <li><span>Choose <b>Save to Files</b> → <b>On My iPhone</b>.</span></li>
+      <li><span>Come back here, tap the button and pick <b>export.zip</b>.</span></li>
+    </ol>
+    ${hx.phase === 'error' ? `<section class="card frost tight hl-status"><span class="ic-dot" style="--c:#ff453a">${icon('x', 14, 2.6)}</span><div><b>That did not work</b><div class="sub">${esc(hx.err)}</div></div></section>` : ''}
+    ${pick('Choose the Health export')}
+    <p class="sub" style="line-height:1.5;margin-top:10px">The file is read on this phone and never uploaded. Only the daily numbers go to your PC, encrypted, like everything you log.</p>`;
+}
 export function healthSheet() {
-  hTab = 'link';
+  hTab = 'file'; if (hx.phase === 'sent' || hx.phase === 'error') hx.phase = 'idle';
   const sheet = openSheet({
     id: 'health', title: 'Apple Health',
     render: () => {
@@ -214,7 +289,7 @@ export function healthSheet() {
         : `<section class="card frost tight hl-status"><span class="ic-dot" style="--c:#ff9f0a">${icon('heart', 16)}</span><div><b>Not connected yet</b><div class="sub">Nothing has arrived from Apple Health.</div></div></section>`;
       const link = `<label class="field"><span>Your ARK health link</span><div class="copy-row"><input class="inp" readonly value="${esc(healthKey ? url : 'loading…')}"><button class="circle btn-glass" data-act="copy" data-what="health" aria-label="Copy the link">${icon('copy', 17)}</button></div></label>
         <p class="sub" style="line-height:1.5;margin:-6px 0 12px">The key in it can only add health data — nothing else. ${http ? 'It works while the phone is on your home Wi-Fi; uploads made elsewhere are retried when you are home.' : ''}</p>`;
-      const tabs = `<div class="seg" style="margin:14px 0 12px">${[['link', 'Anywhere'], ['app', 'App (home Wi-Fi)'], ['shortcut', 'Shortcut (Wi-Fi)']].map(([k, l]) => `<button class="${hTab === k ? 'on' : ''}" data-act="hl-tab" data-v="${k}">${l}</button>`).join('')}</div>`;
+      const tabs = `<div class="seg" style="margin:14px 0 12px">${[['file', 'Export'], ['link', 'Shortcut'], ['app', 'App'], ['shortcut', 'Wi-Fi']].map(([k, l]) => `<button class="${hTab === k ? 'on' : ''}" data-act="hl-tab" data-v="${k}">${l}</button>`).join('')}</div>`;
       const app = `<p class="sub" style="line-height:1.55;margin:0 0 10px">The easiest way: the <b>Health Auto Export</b> app reads Apple Health and sends it to ARK by itself, every hour — no Shortcut to build. Its automations are part of the paid version.</p>
         <ol class="steps">
           <li><span>Install <b>Health Auto Export – JSON+CSV</b> from the App Store and allow it to read Health.</span></li>
@@ -245,7 +320,7 @@ export function healthSheet() {
         </ol>
         <div class="copy-row" style="margin:4px 0 10px"><input class="inp" readonly value="https://blackcodie.github.io/ark/#health="><button class="circle btn-glass" data-act="copy-health-prefix" aria-label="Copy">${icon('copy', 17)}</button></div>
         <p class="sub" style="line-height:1.5">Units can be hours, minutes or seconds — ARK works it out. Any value the Shortcut cannot find is simply left out; nothing is guessed. Also read if you add them: <code>deepSleepMinutes</code>, <code>remSleepMinutes</code>, <code>bedtime</code>, <code>wakeTime</code>, <code>vo2max</code>, and in <code>yesterday</code>: <code>activeEnergy</code>, <code>exerciseMinutes</code>, <code>daylightMinutes</code>.</p>`;
-      return status + tabs + (hTab === 'link' ? anywhere : link + (hTab === 'app' ? app : sc)) + `<div class="grp-h">What ARK does with it</div>
+      return status + tabs + (hTab === 'file' ? hxPane() : hTab === 'link' ? anywhere : link + (hTab === 'app' ? app : sc)) + `<div class="grp-h">What ARK does with it</div>
         <p class="sub" style="line-height:1.55;margin:0">Sleep, HRV, resting heart rate and bed/wake times feed readiness, the mind model and the hormone estimate — including the hour-by-hour curves. Steps, VO₂max and daylight feed inflammation, the body clock and fitness. Values that look wrong are skipped, never guessed.</p>`;
     },
   });
@@ -541,6 +616,15 @@ export const actions = {
   },
   /* health, notifications, appearance */
   'health-sheet'() { healthSheet(); },
+  'hx-range'(d) { hx.range = d.v; haptic(); hxRefresh(); },
+  'hx-send'() {
+    const P = hxPlan(); if (!P || !P.n) return;
+    const list = [];
+    for (let i = 0; i < P.days.length; i += 31) list.push(['health.import', { payload: { fill: true, source: 'export', days: P.days.slice(i, i + 31) } }]);
+    emitMany(list); syncNow(); haptic();
+    hx.sent = P.n; hx.phase = 'sent'; hx.res = null; hxRefresh();
+    toast('❤️ ' + P.n + ' days from Apple Health');
+  },
   'siri-sheet'() { siriSheet(); },
   'siri-open'(d) { rOpen = rOpen === Number(d.i) ? -1 : Number(d.i); topSheet()?.refresh(); },
   async copy(d) {
