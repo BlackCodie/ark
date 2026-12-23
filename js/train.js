@@ -452,6 +452,7 @@ function healthUrl(s) {
 }
 function finish() {
   const W = state.workout, v = view();
+  if (!W) return;   // a second tap on Finish: the first one already saved it
   if (W.template) { routineSheet(W.ex, W.name && W.name !== defaultName() ? W.name : '', true); return; }
   const loose = L.untickedFilled(W.ex);
   const incl = loose > 0 && confirm(loose + ' set' + (loose === 1 ? ' has' : 's have') + ' weight and reps but ' + (loose === 1 ? 'is' : 'are') + ' not ticked. Count ' + (loose === 1 ? 'it' : 'them') + '?');
