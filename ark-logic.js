@@ -649,7 +649,7 @@ function svgBars(rows, p, W = 320, unit = '') {
         const lab = r.label.length > 30 ? r.label.slice(0, 29) + '…' : r.label;
         g += `<text x="0" y="${yy + 12}" ${font(p, 9.5, p.fg)}>${esc(lab)}</text>`;
         g += `<rect x="${lw}" y="${yy + 4}" width="${f(bwid)}" height="10" rx="2" fill="${p.accent}" opacity="${f(1 - i * 0.1)}"/>`;
-        g += `<text x="${f(lw + bwid + 4)}" y="${yy + 12}" ${font(p, 9, p.dim)}>${r.v}${unit}</text>`;
+        g += `<text x="${f(lw + bwid + 4)}" y="${yy + 12}" ${font(p, 9, p.dim)}>${r.v}${r.v === 1 && unit === ' sets' ? ' set' : unit}</text>`;
     });
     return g + '</svg>';
 }
@@ -1163,6 +1163,7 @@ function sameExercise(a, b) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.EXP_TEMPLATES = exports.EXP_METRICS = void 0;
+exports.experimentEnd = experimentEnd;
 exports.experimentReport = experimentReport;
 exports.cleanExperiment = cleanExperiment;
 exports.EXP_METRICS = {
@@ -1191,8 +1192,13 @@ const sd = (a) => { if (a.length < 2)
     return 0; const m = mean(a); return Math.sqrt(a.reduce((s, x) => s + (x - m) ** 2, 0) / (a.length - 1)); };
 const r2 = (x) => Math.round(x * 100) / 100;
 const MIN_BEFORE = 5, MIN_AFTER = 7;
+/** The last day of an experiment (its planned end, or the day it was stopped). */
+function experimentEnd(e) {
+    const end = dk(e.start, e.days - 1);
+    return e.stopped && e.stopped < end ? e.stopped : end;
+}
 function experimentReport(e, data, today) {
-    const end = e.stopped && e.stopped < dk(e.start, e.days - 1) ? e.stopped : dk(e.start, e.days - 1);
+    const end = experimentEnd(e);
     const last = end < today ? end : today;
     const day = Math.max(0, span(e.start, today) + 1);
     const done = today > end;
@@ -1388,7 +1394,7 @@ function fatigueRadar(inp) {
     }
     S.push(inp.acwr != null
         ? { key: 'load', label: 'Load spike', physio: false, on: inp.acwr > 1.5, detail: inp.acwr > 0 ? 'this week ' + inp.acwr + '× your 4-week average' : 'no training this week — nothing to spike' }
-        : { key: 'load', label: 'Load spike', physio: false, on: null, detail: 'needs 3 weeks of training history' });
+        : { key: 'load', label: 'Load spike', physio: false, on: null, detail: inp.acwrWhy === 'off' ? 'no training in 4 weeks' : inp.acwrWhy === 'back' ? 'first week back — reads from next week' : 'needs 3 weeks of training history' });
     if (inp.sore != null)
         S.push({ key: 'sore', label: 'Soreness', physio: false, on: inp.sore >= 3, detail: inp.sore + ' muscle' + (inp.sore === 1 ? '' : 's') + ' rated sore' });
     const measured = S.filter(s => s.on !== null).length, firing = S.filter(s => s.on).length;
@@ -5025,6 +5031,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.PK = void 0;
 exports.pkFor = pkFor;
 exports.doseEvents = doseEvents;
+exports.regularsOf = regularsOf;
 exports.usualDose = usualDose;
 exports.pkNow = pkNow;
 exports.amountAt = amountAt;
@@ -5036,6 +5043,7 @@ exports.vitaminDStatus = vitaminDStatus;
 exports.omega3Index = omega3Index;
 exports.builtEffect = builtEffect;
 const sanitize_1 = require("./sanitize");
+const series_1 = require("./series");
 const L2 = Math.LN2;
 const decl = (base, span, scale) => (d) => base + span * Math.exp(-d / scale);
 /**
@@ -5136,6 +5144,20 @@ function doseEvents(k, doses, toMass = 1) {
     else
         out.push({ at: d.at, m: d.m }); });
     return out;
+}
+/**
+ * What you take regularly: 3+ different days among the last 30 on which anything was logged — a break must not empty
+ * the one-tap list just when you come back. Ordered by the last day BEFORE today, so logging one moves no row.
+ */
+function regularsOf(days, today, window = 30, min = 3) {
+    const all = Object.keys(days).map(k => ({ k, d: [...new Set(days[k])].filter(x => x && x <= today).sort() })).filter(x => x.d.length);
+    // The last `window` days on which anything was logged (within ~6 months), not calendar days: counted back from the last
+    // log instead, the first dose after a break moved the window and emptied the list it was logged from.
+    const logged = [...new Set(all.flatMap(x => x.d))].sort().filter(d => d >= (0, series_1.shiftDayKey)(today, -180)).slice(-window);
+    if (!logged.length)
+        return [];
+    const cut = logged[0], before = (d) => d.filter(x => x < today).pop() || '';
+    return all.filter(x => x.d.filter(y => y >= cut).length >= min).sort((a, b) => before(b.d).localeCompare(before(a.d)) || a.k.localeCompare(b.k)).map(x => x.k);
 }
 /**
  * How much you usually take of one supplement — what the log buttons offer first, so a 400 µg tablet is one tap
@@ -6518,8 +6540,12 @@ function systemReport(r, x = {}) {
     const F = [];
     if (x.fatigue && x.fatigue.level === 'deload')
         F.push('Deload: half the sets, ~90 % weight, 4–7 days');
-    under.slice(0, 2).forEach(m => { if (F.length < 3)
-        F.push('Train ' + m.name.toLowerCase() + ': ' + Math.max(m.vol ? m.vol.mavLo : 10, 1) + '+ hard sets'); });
+    const off = (x.daysOff || 0) >= 14, pf = x.planFocus || [];
+    // The plan's muscles first (its order), the rest of the under-range list only when there is no plan.
+    const planned = pf.map(s => (x.muscles || []).find(m => m.slug === s)).filter((m) => !!m && !!m.vol && (m.vol.zone === 'under' || m.vol.zone === 'none'));
+    const big = planned.filter(m => BIG.includes(m.slug)), orders = planned.length ? [...big, ...planned.filter(m => !big.includes(m))] : pf.length ? [] : under;
+    orders.slice(0, 2).forEach(m => { if (F.length < 3)
+        F.push('Train ' + m.name.toLowerCase() + ': ' + Math.max(m.vol ? (off && m.vol.mev ? m.vol.mev : m.vol.mavLo) : 10, 1) + '+ hard sets' + (off ? ' — the minimum, easing back in' : '')); });
     if (r.sleep && r.sleep.avg < 7 && F.length < 3)
         F.push('Sleep: add ' + Math.round((7.5 - r.sleep.avg) * 60) + ' min a night');
     // The biggest thing holding an estimate back: drivers lowering an axis where higher is better, or
@@ -6604,16 +6630,16 @@ function weeklyReview(inp0, start, today) {
     if (inp.habits.length && first && first <= end) {
         const cur = rate(start, end), prev = rate(pStart, pEnd);
         const per = inp.habits.map(h => {
-            let n = 0;
-            for (let k = start; k <= end; k = (0, series_1.shiftDayKey)(k, 1))
+            const count = (a, b) => { let n = 0; for (let k = a; k <= b; k = (0, series_1.shiftDayKey)(k, 1))
                 if (inp.habitLog[k] && inp.habitLog[k][h.id])
-                    n++;
-            return { name: h.name, icon: h.icon, days: n };
+                    n++; return n; };
+            return { name: h.name, icon: h.icon, days: count(start, end), before: count(pStart, pEnd) };
         });
         habits = { done: cur.done, possible: cur.possible, rate: cur.possible ? cur.done / cur.possible : null,
             prevRate: prev.possible ? prev.done / prev.possible : null,
-            best: per.filter(x => x.days > 0).sort((a, b) => b.days - a.days).slice(0, 3),
-            slipped: per.filter(x => x.days === 0).slice(0, 3) };
+            best: per.filter(x => x.days > 0).sort((a, b) => b.days - a.days).slice(0, 3).map(({ before, ...x }) => x),
+            // Slipped = done the week before and not at all this week. Zero after zero is not a slip (2026-12-23).
+            slipped: per.filter(x => x.days === 0 && x.before > 0).sort((a, b) => b.before - a.before).slice(0, 3).map(({ before, ...x }) => x) };
     }
     const wkeys = Object.keys(inp.weights).filter(k => inRange(k, start, end)).sort();
     // Change is measured from the last weigh-in before the week when there is one — a single
@@ -8081,7 +8107,11 @@ function applyEvent(s, e) {
         case 'weight.del': {
             if (!isDay(d.day))
                 return;
+            const gone = s.weights[d.day], ks = Object.keys(s.weights).sort(), was = ks[ks.length - 1] === d.day;
             delete s.weights[d.day];
+            // The profile follows the latest weigh-in, so removing that one brings back the one before it.
+            if (was && ks.length > 1 && s.profile.weight === gone)
+                s.profile.weight = s.weights[ks[ks.length - 2]];
             return;
         }
         case 'bio.set': {
@@ -8428,6 +8458,10 @@ function applyEvent(s, e) {
                 s.routines.push(clone({ name: r.name, ex: r.ex }));
             return;
         }
+        case 'routine.del': {
+            s.routines = (s.routines || []).filter(x => x.name !== d.name);
+            return;
+        }
         case 'health.import': {
             (0, gym_1.healthPatches)(d.payload || {}, new Date(e.ts)).forEach(h0 => {
                 const h = d.payload && d.payload.fill ? (0, gym_1.healthFill)(h0, s.bio[h0.day], s.weights[h0.day] != null) : h0;
@@ -8663,7 +8697,7 @@ function progressionTarget(sets, step = 2.5, top = 12, gapDays = 0) {
     // old best on day one is how comebacks end in a tweak.
     if (gapDays >= 14) {
         if (topW <= 0)
-            return { w: 0, r: weakest, reason: `back after ${gapDays} days - match last time` };
+            return { w: 0, r: Math.max(1, Math.round(weakest * 0.85)), reason: `back after ${gapDays} days - start near 85%` };
         const w = Math.max(step, Math.floor(topW * 0.85 / step) * step);
         return { w: Math.round(w * 100) / 100, r: weakest, reason: `back after ${gapDays} days - start near 85%` };
     }
@@ -8867,7 +8901,8 @@ function bodyAge(inp) {
     const beds = recent(inp.bio, inp.today, 'bed', 28, -1).filter(b => b <= 24).map(b => (b < 12 ? b + 24 : b));
     const lens = recent(inp.bio, inp.today, 'sleep', 28, 2);
     const byBed = beds.length >= 7, xs = byBed ? beds : lens;
-    if (xs.length >= 7) {
+    // Identical nights are a filled-in or default value, not a measured rhythm: ±0 min earned the full credit (2026-12-23).
+    if (xs.length >= 7 && new Set(xs).size > 1) {
         const m = xs.reduce((a, b) => a + b, 0) / xs.length;
         const sd = Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length - 1));
         const ref = byBed ? 1.58 : 1.61, y = clamp(yrs(byBed ? 1.19 : 1.17, sd - ref), -0.5, 3);
@@ -8913,6 +8948,8 @@ function bodyAge(inp) {
     const est = Math.max(18, inp.age + sum);
     return { known: true, age: inp.age, bodyAge: Math.round(est), low: Math.round(Math.max(18, est - spread)), high: Math.round(est + spread), markers: M, missing, lever };
 }
+/** Below this the hormone model is mostly its own starting point — shown, never graded. */
+const HORMONE_MIN_CONF = 0.25;
 /** " · 1 of 4 markers" when a grade rests on part of what it could — the score is surer with more. */
 const of = (n, all) => (n > 0 && n < all ? ' · ' + n + ' of ' + all + ' markers' : '');
 const MOOD_WORDS = ['destroyed', 'drained', 'stable', 'sharp', 'locked in', 'ascended'];
@@ -8983,13 +9020,13 @@ function systemsReport(inp) {
             const s = Math.round(vs.reduce((t, x) => t + (x.V.verdict === 'good' ? 100 : x.V.verdict === 'typical' ? 72 : 35), 0) / vs.length);
             const pick = (k) => vs.find(x => x.a.k === k);
             const nf = (E) => E.value.toFixed(E.digits) + (E.unit ? ' ' + E.unit : '');
-            const key = ['testosterone', 'cortisol', 'igf1'].map(pick).filter(Boolean).map(x => ({ testosterone: 'T', cortisol: 'cortisol', igf1: 'IGF-1' }[x.a.k] + ' ≈ ' + nf(x.E)));
+            const key = ['testosterone', 'cortisol', 'igf1'].map(pick).filter(Boolean).map(x => ({ testosterone: 'morning T', cortisol: 'morning cortisol', igf1: 'IGF-1' }[x.a.k] + ' ≈ ' + nf(x.E)));
             const watch = vs.filter(x => x.V.verdict === 'watch').sort((p, q) => Math.abs(q.E.vsTypical) - Math.abs(p.E.vsTypical));
-            const w = watch[0];
-            rows.push({ key: 'hormones', name: 'Hormones', icon: '⚗️', grade: grade(s), score: s,
-                line: key.join(' · ') + ' — ' + (watch.length ? watch.length + ' below typical for ' + (inp.age ? 'age ' + Math.round(inp.age) : 'your age') : 'typical or better for ' + (inp.age ? 'age ' + Math.round(inp.age) : 'your age')) + ' (estimates, not blood)',
+            const w = watch[0], conf = inp.endo && typeof inp.endo.confidence === 'number' ? inp.endo.confidence : null, low = conf !== null && conf < HORMONE_MIN_CONF;
+            rows.push({ key: 'hormones', name: 'Hormones', icon: '⚗️', grade: low ? null : grade(s), score: low ? null : s, ...(low ? { tag: 'Low confidence' } : {}),
+                line: key.join(' · ') + ' — ' + (watch.length ? watch.length + ' below typical for ' + (inp.age ? 'age ' + Math.round(inp.age) : 'your age') : 'typical or better for ' + (inp.age ? 'age ' + Math.round(inp.age) : 'your age')) + ' (estimates, not blood' + (low ? ' — ' + Math.round(conf * 100) + ' % confidence, too little logged lately' : '') + ')',
                 weakest: w ? w.a.name + ' ' + w.V.text : null,
-                action: w && w.a.neg && w.a.neg[0] ? 'Biggest drag: ' + w.a.neg[0].label : w ? 'Open Endocrine for what moves it' : null });
+                action: low ? null : w && w.a.neg && w.a.neg[0] ? 'Biggest drag: ' + w.a.neg[0].label : w ? 'Open Endocrine for what moves it' : null });
         }
         else
             rows.push({ key: 'hormones', name: 'Hormones', icon: '⚗️', grade: null, score: null, line: 'not estimated yet — needs a few logged days on the PC', weakest: null, action: null });
@@ -9044,9 +9081,9 @@ function systemsReport(inp) {
         if (base != null) {
             const s = Math.round(clamp(base - inj * 15, 0, 100));
             rows.push({ key: 'msk', name: 'Muscles & joints', icon: '🦴', grade: grade(s), score: s,
-                line: (cov28 != null ? cov28 + ' % of muscles worked in 4 weeks' + (cov != null ? ' · ' + cov + ' % this week' : '') : cov + ' % of muscles worked this week') + (inj ? ' · ' + inj + ' injur' + (inj === 1 ? 'y' : 'ies') : ''),
+                line: (cov28 === 0 ? 'no muscle trained in 4 weeks' : cov28 != null ? cov28 + ' % of muscles worked in 4 weeks' + (cov != null ? ' · ' + cov + ' % this week' : '') : cov + ' % of muscles worked this week') + (inj ? ' · ' + inj + ' injur' + (inj === 1 ? 'y' : 'ies') : ''),
                 weakest: s < 70 ? (inj ? 'an injury' : 'coverage') : null,
-                action: s < 70 ? (inj ? 'Let the injury settle — train around it' : cov28 != null ? 'Some muscle groups had nothing in 4 weeks' : 'Some muscle groups had nothing this week') : null });
+                action: s < 70 ? (inj ? 'Let the injury settle — train around it' : cov28 === 0 ? null : cov28 != null ? 'Some muscle groups had nothing in 4 weeks' : 'Some muscle groups had nothing this week') : null });
         }
         else
             rows.push({ key: 'msk', name: 'Muscles & joints', icon: '🦴', grade: null, score: null, line: 'not enough logged yet', weakest: null, action: null });
@@ -9334,7 +9371,13 @@ function tissue(inp0, days = 240) {
     // A ratio needs a baseline: with under three weeks of history the 4-week average is mostly this week, and a
     // first fortnight of training would read as a spike.
     const first = sessions.length ? dayIdx(sessions[0].date) : last;
-    const acwrOf = (arr) => { const a = sum(arr, last - 6, last), c = sum(arr, last - 27, last) / 4; return { a, c, r: c > 0.5 && last - first >= 21 ? a / c : null }; };
+    // And with nothing in the three weeks before this one the ratio is arithmetic, not load: a ÷ (a ÷ 4) = 4 whatever was
+    // done, so the first session back always read "4× — spike" (2026-12-23). No ratio then; it returns the week after.
+    const acwrOf = (arr) => {
+        const a = sum(arr, last - 6, last), c = sum(arr, last - 27, last) / 4, before = c * 4 - a;
+        const why = last - first < 21 ? 'new' : a + before < 0.5 ? 'off' : before < 0.5 ? 'back' : null;
+        return { a, c, r: c > 0.5 && !why ? a / c : null, why };
+    };
     // Build-rate modulators (1 = neutral), shown as drivers.
     const e = inp.endo || {};
     const gh = e.igf1 != null || e.growthHormone != null ? (((_e = e.igf1) !== null && _e !== void 0 ? _e : 50) + ((_f = e.growthHormone) !== null && _f !== void 0 ? _f : 50)) / 2 : 50;
@@ -9470,7 +9513,7 @@ function tissue(inp0, days = 240) {
             liftList.push({ n: L.ex.n, p: L.ex.p, e: L.ex.e, bw: L.bw, day: L.day,
                 e1: Math.round(L.e1 * (0, exports.retention)(Math.max(0, (keyToTime(inp.today) - keyToTime(L.day)) / dayMs)) * 10) / 10 });
     });
-    return { lifts: liftList, muscles, tendons, arTotal: Math.round(arS / arW), acwr: tot.r === null ? null : Math.round(tot.r * 100) / 100, rpe7: avg(rpeRecent), rpePrev: avg(rpeEarlier) };
+    return { lifts: liftList, muscles, tendons, arTotal: Math.round(arS / arW), acwr: tot.r === null ? null : Math.round(tot.r * 100) / 100, acwrWhy: tot.r === null ? tot.why || 'off' : null, rpe7: avg(rpeRecent), rpePrev: avg(rpeEarlier) };
 }
 
   },

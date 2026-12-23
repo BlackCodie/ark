@@ -6,7 +6,7 @@
    functions the PC runs — or from the engine itself for the what-if.
    ══════════════════════════════════════════════════════════════════════ */
 import {
-  L, state, view, emit, emitUndoable, dropPending, changed, esc, icon, today, shiftDay, fmt1, fmtDay, haptic, toast, openSheet, topSheet, closeSheet,
+  L, state, view, emit, emitUndoable, dropPending, unsent, changed, esc, icon, today, shiftDay, fmt1, fmtDay, haptic, toast, openSheet, topSheet, closeSheet, daysBetween,
 } from './core.js';
 import { tissueNow, startPlan } from './train.js';
 
@@ -19,8 +19,9 @@ let planKey = '', planCache = null, fatKey = '', fatCache = null;
 export function fatigueNow(v = view()) {
   const k = (v.rev || 0) + ':' + state.pending.length + ':' + today();
   if (fatCache && fatKey === k) return fatCache;
-  let acwr = null; try { acwr = tissueNow().acwr; } catch (e) { /* no tissue yet */ }
-  fatCache = L.fatigueRadar({ today: today(), bio: v.bio || {}, readiness: v.readiness || {}, sessions: v.workouts || [], acwr });
+  let acwr = null, acwrWhy = null; try { const T = tissueNow(); acwr = T.acwr; acwrWhy = T.acwrWhy; } catch (e) { /* no tissue yet */ }
+  fatCache = L.fatigueRadar({ today: today(), bio: v.bio || {}, readiness: v.readiness || {}, sessions: v.workouts || [], acwr, acwrWhy });
+  if (fatCache.level === 'unknown') fatCache.color = 'var(--t2)';   // the module's near-white is for the dark PC skin
   fatKey = k; return fatCache;
 }
 export function planNow(v = view()) {
@@ -81,7 +82,7 @@ export function questsCard(v = view()) {
 /* ── body: fatigue radar, dungeons, muscle story ── */
 export function fatigueCard(v) {
   const F = fatigueNow(v);
-  return `<div class="ba-h"><h2 style="font-size:1.05rem">Fatigue radar</h2><span class="k">${F.firing} of ${F.measured} signals firing</span></div>`
+  return `<div class="ba-h"><h2 style="font-size:1.05rem">Fatigue radar</h2><span class="k">${F.measured ? `${F.firing} of ${F.measured} signals firing` : 'no signals measured yet'}</span></div>`
     + card(`<div style="border-left:3px solid ${F.color};padding-left:10px;margin-bottom:8px"><b style="color:${F.color}">${esc(F.title)}</b><div class="sub" style="line-height:1.45;margin-top:2px">${esc(F.text)}</div></div>
       ${F.signals.filter(s => s.on !== null).map(s => `<div class="sig"><i style="background:${s.on ? '#ff9f0a' : '#30d158'}"></i><b>${esc(s.label)}</b><span>${esc(s.detail)}</span></div>`).join('')}
       ${F.signals.some(s => s.on === null) ? `<p class="sub" style="line-height:1.45;margin:8px 0 0">Not measured yet: ${esc(F.signals.filter(s => s.on === null).map(s => s.label).join(' · '))} — they join in as the data arrives.</p>` : ''}`);
@@ -232,6 +233,8 @@ function engine() {
 }
 const runEngine = (history, options) => engine().then(w => new Promise(res => { const s = ++engSeq; engCb[s] = res; w.postMessage({ seq: s, history, options }); }));
 const wi = { weeks: 6, over: {}, out: '' };
+/** A lever's value as you would say it: on the slider's own step, with thousands separators. The run keeps the exact number. */
+const wiVal = (l, x) => (Math.round(Math.round(x / l.step) * l.step * 100) / 100).toLocaleString('en-US') + ' ' + l.unit;
 function whatIfSheet() {
   const v = view(), hist = ((v.endo || {}).inputs) || [], base = L.baselineInputs(hist);
   wi.over = {}; wi.out = '';
@@ -240,7 +243,7 @@ function whatIfSheet() {
     render: () => !hist.length ? `<div class="empty">The engine needs logged days first — and ARK on your PC sends them with the next sync.</div>`
       : `<p class="sub" style="line-height:1.45;margin:0 0 12px">Sliders start at your last two weeks. Simulate runs the hormone engine on <b>as is</b> and on <b>your change</b>, from your real history forward. A model estimate with its uncertainty — not a promise.</p>
         ${L.WHATIF_LEVERS.map(l => { const val = wi.over[l.k] ?? base[l.k]; const on = val !== undefined; return `<label class="wi-r ${on ? '' : 'off'}"><span>${esc(l.label)}</span>
-          <input type="range" min="${l.min}" max="${l.max}" step="${l.step}" value="${on ? val : l.min}" data-wi="${l.k}"><b class="num" data-wi-v="${l.k}">${on ? Math.round(val * 100) / 100 + ' ' + l.unit : 'not logged'}</b></label>`; }).join('')}
+          <input type="range" min="${l.min}" max="${l.max}" step="${l.step}" value="${on ? val : l.min}" data-wi="${l.k}"><b class="num" data-wi-v="${l.k}">${on ? wiVal(l, val) : 'not logged'}</b></label>`; }).join('')}
         <div class="chips" style="margin:12px 0">${[4, 6, 8, 12].map(w => `<button class="chip ${wi.weeks === w ? 'on' : ''}" data-act="wi-weeks" data-w="${w}">${w} weeks</button>`).join('')}</div>
         <button class="btn btn-prominent block" style="--accent:#bf5af2" data-act="wi-run">Simulate</button><div id="wi-out" style="margin-top:12px">${wi.out}</div>`,
   });
@@ -249,7 +252,7 @@ export function onWhatIfInput(el) {
   if (!el.matches('[data-wi]')) return false;
   const k = el.dataset.wi, l = L.WHATIF_LEVERS.find(x => x.k === k);
   wi.over[k] = Number(el.value); el.parentNode.classList.remove('off');
-  const b = document.querySelector('[data-wi-v="' + k + '"]'); if (b) b.textContent = el.value + ' ' + l.unit;
+  const b = document.querySelector('[data-wi-v="' + k + '"]'); if (b) b.textContent = wiVal(l, +el.value);
   return true;
 }
 function whatIfRun() {
@@ -310,12 +313,16 @@ function expRead() {
 }
 
 /* ── the System Report (top of "Your week") ── */
+function planFor(v) {
+  const P = planNow(v), last = (v.workouts || []).reduce((a, w) => (w.date > a ? w.date : a), '');
+  return { planFocus: P.rest ? null : P.focus, daysOff: last ? daysBetween(last, today()) : null };
+}
 export function systemReportHtml(R) {
   const v = view();
-  const X = (v.experiments || []).map(e => { const r = L.experimentReport(e, expData(v), today()), b = r.metrics.find(m => m.verdict === 'better' || m.verdict === 'worse');
+  const X = (v.experiments || []).filter(e => L.experimentEnd(e) >= R.start).map(e => { const r = L.experimentReport(e, expData(v), today()), b = r.metrics.find(m => m.verdict === 'better' || m.verdict === 'worse');
     return { name: e.name, status: r.status, best: b ? b.label + ': ' + b.text.toLowerCase() : null }; });
   const S = L.systemReport(R, { axes: ((v.endo || {}).axes) || [], muscles: v.body.muscles || [], fatigue: fatigueNow(v),
-    quests: (v.quests || {}).week || null, experiments: X, injuries: Object.keys(L.activeInjuries(v.injuries || [], today())).length });
+    quests: (v.quests || {}).week || null, experiments: X, injuries: Object.keys(L.activeInjuries(v.injuries || [], today())).length, ...planFor(v) });
   const tone = { good: '#30d158', warn: '#ff9f0a', bad: '#ff453a', '': 'var(--t2)' };
   return `<section class="card frost sysrep"><div class="sr-h">⬡ SYSTEM REPORT</div>${S.lines.map(l => `<div class="sr-l"><span>${l.ic}</span><span style="color:${tone[l.tone]}">${esc(l.text)}</span></div>`).join('')}
     ${S.focus.length ? `<div class="sr-f"><b>NEXT WEEK — ORDERS</b>${S.focus.map((f, i) => `<div>${i + 1}. ${esc(f)}</div>`).join('')}</div>` : ''}</section>`;
@@ -356,8 +363,8 @@ export const actions = {
   'exp-stop'(d) { const e = (view().experiments || []).find(x => x.id === d.id); if (!e) return; emit('experiment.set', { experiment: L.cleanExperiment({ ...e, stopped: today() }) }); closeSheet(topSheet()); toast('Stopped'); },
   'exp-del'(d) {
     closeSheet(topSheet());
-    const onPc = ((state.snapshot && state.snapshot.experiments) || []).some(x => x.id === d.id);
-    if (!onPc) { state.pending.filter(e => !e.seq && e.type === 'experiment.set' && e.data.experiment && e.data.experiment.id === d.id).forEach(e => dropPending(e.id)); toast('Removed'); return; }
+    const onPc = ((state.snapshot && state.snapshot.experiments) || []).some(x => x.id === d.id) || state.pending.some(e => !unsent(e) && e.type === 'experiment.set' && e.data.experiment && e.data.experiment.id === d.id);
+    if (!onPc) { state.pending.filter(e => unsent(e) && e.type === 'experiment.set' && e.data.experiment && e.data.experiment.id === d.id).forEach(e => dropPending(e.id)); toast('Removed'); return; }
     if (!confirm('Delete this experiment? Your logged vitals are not touched.')) return;
     emitUndoable('experiment.del', { id: d.id }, 'Experiment deleted');
   },

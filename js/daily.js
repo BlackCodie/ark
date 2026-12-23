@@ -13,7 +13,7 @@
    does not allow that; the Shortcut does the reading.
    ══════════════════════════════════════════════════════════════════════ */
 import {
-  L, state, view, emit, emitUndoable, dropPending, changed, esc, icon, today, fmt1, haptic, toast, openSheet, topSheet, closeSheet, syncNow,
+  L, state, view, emit, emitUndoable, dropPending, unsent, changed, esc, icon, today, fmt1, haptic, toast, openSheet, topSheet, closeSheet, syncNow,
 } from './core.js';
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -52,7 +52,7 @@ function mealRead() {
 }
 function eat(m) {
   const item = { eid: 'm' + uid(), id: m.id, name: m.name, prot: m.prot, cal: m.cal, at: new Date().toISOString() };
-  emitUndoable('meal.eat', { day: today(), item }, '🍽 ' + m.name + ' — +' + m.prot + ' g protein');
+  logMeal(item, '🍽 ' + m.name + ' — +' + m.prot + ' g protein');
 }
 
 /* ── the Apple Health link ── */
@@ -83,6 +83,17 @@ export function importHealthLink(raw) {
   });
 }
 
+/** Take a meal back out. Dropping the queued event is only right while nothing was added on top of it. */
+function uneat(eid) {
+  const i = state.pending.findIndex(e => unsent(e) && e.type === 'meal.eat' && e.data.item && e.data.item.eid === eid), ev = state.pending[i];
+  const built = i >= 0 && state.pending.slice(i + 1).some(e => e.type === 'bio.set' && e.data.day === ev.data.day && ('prot' in e.data.fields || 'cal' in e.data.fields));
+  if (ev && !built) dropPending(ev.id); else emit('meal.uneat', { day: ev ? ev.data.day : today(), eid });
+}
+function logMeal(item, msg) {
+  emit('meal.eat', { day: today(), item }, { hold: 5500 });
+  haptic(); toast(msg, 'Undo', () => uneat(item.eid));
+}
+
 export const actions = {
   'meal-new'() { mealSheet(null); },
   'meal-manage'() {
@@ -91,9 +102,7 @@ export const actions = {
   'meal-edit'(d) { const m = (view().meals || []).find(x => x.id === d.id); if (m) { closeSheet(topSheet()); mealSheet(m); } },
   'meal-eat'(d) { const m = (view().meals || []).find(x => x.id === d.id); if (m) eat(m); },
   'meal-uneat'(d) {
-    const t = today(), pend = state.pending.find(e => !e.seq && e.type === 'meal.eat' && e.data.item && e.data.item.eid === d.eid);
-    if (pend) { dropPending(pend.id); toast('Removed'); return; }
-    emit('meal.uneat', { day: t, eid: d.eid }); haptic(); toast('Removed');
+    uneat(d.eid); haptic(); toast('Removed');
   },
   'meal-save'(d) {
     mealRead();
@@ -107,12 +116,12 @@ export const actions = {
     const m = L.cleanMeal(mealDraft);
     if (!m) { toast('A name and protein or calories'); return; }
     closeSheet(topSheet());
-    emitUndoable('meal.eat', { day: today(), item: { eid: 'm' + uid(), name: m.name, prot: m.prot, cal: m.cal, at: new Date().toISOString() } }, '🍽 ' + m.name + ' logged');
+    logMeal({ eid: 'm' + uid(), name: m.name, prot: m.prot, cal: m.cal, at: new Date().toISOString() }, '🍽 ' + m.name + ' logged');
   },
   'meal-del'() {
     const id = mealDraft.id; closeSheet(topSheet());
-    const onPc = ((state.snapshot && state.snapshot.meals) || []).some(x => x.id === id);
-    if (!onPc) { state.pending.filter(e => !e.seq && e.type === 'meal.set' && e.data.meal && e.data.meal.id === id).forEach(e => dropPending(e.id)); toast('Deleted'); return; }
+    const onPc = ((state.snapshot && state.snapshot.meals) || []).some(x => x.id === id) || state.pending.some(e => !unsent(e) && e.type === 'meal.set' && e.data.meal && e.data.meal.id === id);
+    if (!onPc) { state.pending.filter(e => unsent(e) && e.type === 'meal.set' && e.data.meal && e.data.meal.id === id).forEach(e => dropPending(e.id)); toast('Deleted'); return; }
     emitUndoable('meal.del', { id }, 'Meal deleted');
   },
 };

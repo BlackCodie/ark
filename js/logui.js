@@ -11,8 +11,9 @@
        starting point, and the sheet says where it came from.
      • The check-in — mood faces and 1–10 meters for energy and stress.
    ══════════════════════════════════════════════════════════════════════ */
-import { view, rawView, esc, icon, today, shiftDay, fmtDay, haptic, toast, openSheet, topSheet, closeSheet } from './core.js';
+import { view, rawView, emit, esc, icon, today, shiftDay, fmtDay, haptic, toast, openSheet, topSheet, closeSheet } from './core.js';
 import { bioPatch } from './views.js';
+import { saveWeigh } from './sheets.js';
 
 /* add: a running total you add to through the day · set: one reading for the day.
    lo–hi is the slider; min–max what you can type; nudge is the − / + step. */
@@ -39,17 +40,19 @@ const hmin = h => { const m = Math.round(h * 60); return Math.floor(m / 60) + ' 
 /** A zero in a running total means "not logged yet", never a value. */
 const logged = (x, n) => n != null && isFinite(n) && !(x.kind === 'add' && n === 0);
 const latestWeight = v => { const k = Object.keys(v.weights || {}).sort().pop(); return k ? v.weights[k] : ((v.profile || {}).weight || null); };
+/** A day's logged values. Body weight is a weigh-in (its own record, 2026-12-23), so it is read from there. */
+const dayOf = (v, k) => { const b = v.bio[k] || {}, w = (v.weights || {})[k]; return w != null ? { ...b, weight: w } : b; };
 /** The most recent earlier day you logged a value on, within a week (carried copies are not "logged"). */
 function before(v, t, f) {
   const B = v.raw ? v.raw.bio : v.bio;
-  for (let i = 1; i <= 7; i++) { const k = shiftDay(t, -i), n = (B[k] || {})[f]; if (n != null && n !== 0) return { n, k, i }; }
+  for (let i = 1; i <= 7; i++) { const k = shiftDay(t, -i), n = f === 'weight' && (v.weights || {})[k] != null ? v.weights[k] : (B[k] || {})[f]; if (n != null && n !== 0) return { n, k, i }; }
   return null;
 }
 
 /* ── Log today ── */
 export function logRows(v, t, only) {
   // Today shows what you logged today — zero until you do (2026-10-31: "everything must be at 0, it confuses me").
-  const d = v.bio[t] || {}, G = (v.bioDefs && v.bioDefs.goals) || {};
+  const d = dayOf(v, t), G = (v.bioDefs && v.bioDefs.goals) || {};
   return `<div class="lg-list">${VIT.filter(x => !only || only.includes(x.f)).map(x => {
     const cur = d[x.f], has = logged(x, cur), goal = x.goal ? G[x.goal] : null;
     const pct = goal && has ? Math.min(1, cur / goal) : 0;
@@ -71,9 +74,9 @@ export function logRows(v, t, only) {
 }
 
 /* ── the log sheet ── */
-let ls = { f: null, v: 0, from: '' };
+let ls = { f: null, v: 0, from: '', day: null };
 function startOf(v, t, x) {
-  const cur = (v.bio[t] || {})[x.f];
+  const cur = dayOf(v, t)[x.f];
   if (logged(x, cur)) return { v: cur, from: '' };
   // A weigh-in starts at your last one (a scale reading, not a stat of the day); everything else starts at 0.
   if (x.f === 'weight') { const w = latestWeight(v); return w ? { v: w, from: 'your last weigh-in' } : { v: 75, from: '' }; }
@@ -85,7 +88,7 @@ function rangeOf(x) {
 }
 const clampV = (x, n) => Math.max(x.min, Math.min(x.max, Math.round(n / x.step) * x.step));
 function note(x) {
-  const v = view(), t = today(), cur = (v.bio[t] || {})[x.f], G = (v.bioDefs && v.bioDefs.goals) || {}, goal = x.goal ? G[x.goal] : null;
+  const v = view(), t = ls.day || today(), cur = dayOf(v, t)[x.f], G = (v.bioDefs && v.bioDefs.goals) || {}, goal = x.goal ? G[x.goal] : null;
   const u = unitOf(x) ? ' ' + unitOf(x) : '';
   const parts = [];
   if (x.f === 'sleep' || x.f === 'deep') parts.push(hmin(ls.v));
@@ -95,7 +98,7 @@ function note(x) {
   return `<b>${esc(head)}</b>${parts.length ? '<br>' + esc(parts.join(' · ')) : ''}`;
 }
 function week(v, t, x) {
-  const days = [6, 5, 4, 3, 2, 1, 0].map(i => shiftDay(t, -i)), vals = days.map(k => k === t ? ls.v : (v.bio[k] || {})[x.f]), cf = v.carry || {};
+  const days = [6, 5, 4, 3, 2, 1, 0].map(i => shiftDay(t, -i)), vals = days.map(k => k === t ? ls.v : dayOf(v, k)[x.f]), cf = v.carry || {};
   const ok = vals.map(n => n != null && n !== 0), hi = Math.max(...vals.filter((n, i) => ok[i]), 1e-9);
   if (ok.filter(Boolean).length < 2) return '';
   return `<div class="ls-week" style="--c:${x.c}"><div class="eyebrow">Your week${days.some(k => k !== t && (cf[k] || {})[x.f]) ? ' · faint = copied from the day before' : ''}</div><div class="ls-bars">${days.map((k, i) => `<span class="${k === t ? 't' : ''}${k !== t && (cf[k] || {})[x.f] ? ' c' : ''}">
@@ -115,12 +118,12 @@ function picks(v, t, x) {
 }
 export function logSheet(f) {
   const x = byF(f); if (!x) return;
-  const s0 = startOf(view(), today(), x);
-  ls = { f, v: s0.v, from: s0.from };
+  const day = today(), s0 = startOf(view(), day, x);
+  ls = { f, v: s0.v, from: s0.from, day };   // the day is fixed when the sheet opens: past midnight it still saves to that day
   openSheet({
     id: 'log', title: x.n,
     render: () => {
-      const v = view(), t = today(), cur = (v.bio[t] || {})[x.f], [lo, hi] = rangeOf(x), val = clampV(x, ls.v);
+      const v = view(), t = ls.day, cur = dayOf(v, t)[x.f], [lo, hi] = rangeOf(x), val = clampV(x, ls.v);
       return `<div class="ls-hero" style="--c:${x.c}">
           <span class="ls-ic">${icon(x.ic, 22)}</span>
           <div class="ls-row">
@@ -188,13 +191,15 @@ export const actions = {
     const n = el ? Number(String(el.value).replace(',', '.')) : ls.v;
     if (!isFinite(n) || n < x.min || n > x.max) { toast(`Enter ${fmtV(x, x.min)}–${fmtV(x, x.max)} ${x.u}`); return; }
     const val = Math.round(n * 100) / 100;
-    bioPatch(today(), { [x.f]: x.kind === 'add' && val === 0 ? null : val });
     haptic(); closeSheet(topSheet());
+    if (x.f === 'weight') { saveWeigh(ls.day, Math.round(n * 10) / 10); return; }
+    bioPatch(ls.day, { [x.f]: x.kind === 'add' && val === 0 ? null : val });
     toast(x.n + ' · ' + fmtV(x, val) + (unitOf(x) ? ' ' + unitOf(x) : ' steps') + ' saved');
   },
   'ls-clear'() {
     const x = byF(ls.f); if (!x) return;
-    bioPatch(today(), { [x.f]: null });
+    if (x.f === 'weight') { if ((view().weights || {})[ls.day] != null) emit('weight.del', { day: ls.day }); if (((rawView().bio[ls.day]) || {}).weight != null) bioPatch(ls.day, { weight: null }); }
+    else bioPatch(ls.day, { [x.f]: null });
     haptic(); closeSheet(topSheet()); toast(x.n + ' cleared for today');
   },
 };

@@ -11,7 +11,7 @@
    ══════════════════════════════════════════════════════════════════════ */
 import { planCard, planNow } from './system.js';
 import {
-  L, state, view, emit, emitUndoable, changed, esc, icon, today, fmt1, fmtDay, uid, toast, haptic, chime, unlockAudio, daysBetween,
+  L, state, view, emit, emitUndoable, changed, esc, icon, today, fmt1, fmtDay, dataKey, uid, toast, haptic, chime, unlockAudio, daysBetween,
   openSheet, closeSheet, topSheet, barsSvg, sparkSvg, hubBase,
 } from './core.js';
 import { GROUPS, trainNext, syncButton } from './views.js';
@@ -28,10 +28,23 @@ const EQUIP = [['all', 'All'], ['barbell', 'Barbell'], ['dumbbell', 'Dumbbell'],
 const EQUIP_LBL = { barbell: 'Barbell', dumbbell: 'Dumbbell', machine: 'Machine', cable: 'Cable', bodyweight: 'Bodyweight', kettlebell: 'Kettlebell', band: 'Band', smith: 'Smith', ez: 'EZ bar', trap: 'Trap bar', plate: 'Plate', other: 'Other' };
 
 /* ── history reads ── */
-/** Working sets from the last session with this exercise, under any of its names. */
 function lastSetsFor(name) { const e = lastExFor(name); return e ? e.sets : null; }
 function lastExFor(name) {
   return L.previousSets(view().workouts, name, state.workout && state.workout.edit ? state.workout.edit.key : null);
+}
+/** The same answer as lastExFor for every exercise at once: one walk over the history, newest first. */
+let lastCache = null, lastKey = null, lastSkip = null;
+function lastSetsMap() {
+  const ws = view().workouts, skip = state.workout && state.workout.edit ? state.workout.edit.key : null;
+  if (lastCache && lastKey === ws && lastSkip === skip) return lastCache;
+  const m = new Map();
+  for (let i = ws.length - 1; i >= 0; i--) {
+    const s = ws[i]; if (skip && (s.id || s.ts) === skip) continue;
+    const seen = new Set();   // only the first entry of an exercise in a session counts, as in previousSets
+    (s.exercises || []).forEach(x => { const k = L.canonicalName(x.n); if (seen.has(k)) return; seen.add(k); if (!m.has(k) && x.sets && x.sets.length) m.set(k, x.sets); });
+  }
+  lastCache = m; lastKey = ws; lastSkip = skip;
+  return m;
 }
 let libCache = null, libKey = '';
 /** The full library (logic/exercises.ts) plus your own, under the names your history already uses. */
@@ -54,7 +67,10 @@ function prs(ws) {
     const w = +st.w || 0, r = +st.r || 0; if (w <= 0 || r <= 0) return;
     // One record per exercise, however its name was typed ("chest press" is Chest Press (Machine)).
     const o = L.e1rm(w, r), n = L.canonicalName(e.n) || e.n;
-    if (!pr[n] || o > pr[n].orm) pr[n] = { w, r, orm: o, date: s.date };
+    // The headline is the best set of 12 reps or fewer (a 1RM read off 35 reps is a guess); longer sets only when there is
+    // nothing else — the rule the exercise chart and the strength comparisons already use.
+    const lo = r <= 12, c = pr[n];
+    if (!c || (lo && !c.lo) || (lo === c.lo && o > c.orm)) pr[n] = { w, r, orm: o, date: s.date, lo };
   })));
   return pr;
 }
@@ -91,7 +107,7 @@ function histCard(w, i, rec) {
   return `<button class="card frost hist" data-act="session-sheet" data-i="${i}">
     <div class="row"><b class="hist-t">${esc(sessName(w))}</b>${w.src === 'phone' ? '<span class="sub">📱</span>' : ''}${w.edited ? '<span class="sub">edited</span>' : ''}</div>
     <div class="sub">${esc(L.strongDay(w))}</div>
-    <div class="hm">${w.duration ? `<span>${icon('clock', 13)}${L.durShort(w.duration)}</span>` : ''}<span>${icon('dumbbell', 13)}${Math.round(L.workoutVolume(w))} ${u}</span><span>${icon('trophy', 13)}${L.prLabel(rec ? rec.count : 0)}</span></div>
+    <div class="hm">${w.duration ? `<span>${icon('clock', 13)}${L.durShort(w.duration)}</span>` : ''}<span>${icon('dumbbell', 13)}${Math.round(L.workoutVolume(w)).toLocaleString('en-US')} ${u}</span><span>${icon('trophy', 13)}${L.prLabel(rec ? rec.count : 0)}</span></div>
     <div class="hx hx2 hx-h"><span>Exercise</span><span>Best Set</span></div>${rows}</button>`;
 }
 const fmtDur = secs => { const h = Math.floor(secs / 3600), m = Math.floor(secs % 3600 / 60), s = secs % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
@@ -102,12 +118,12 @@ const defaultName = () => { const h = new Date().getHours(); return h < 11 ? 'Mo
 let tissueCache = null, tissueKey = '';
 export function tissueNow() {
   const v = view(), t = today();
-  const key = t + ':' + (v.rev || 0) + ':' + state.pending.length;
-  if (tissueCache && tissueKey === key) return tissueCache;
   const axes = ((v.endo || {}).axes || []), sc = k => { const a = axes.find(x => x.k === k); return a ? a.score : undefined; };
   const nights = [0, 1, 2, 3, 4, 5, 6].map(i => (v.bio[L.shiftDayKey(t, -i)] || {}).sleep).filter(x => x > 0);
   const prot = [0, 1, 2, 3, 4, 5, 6].map(i => (v.bio[L.shiftDayKey(t, -i)] || {}).prot).filter(x => x > 0);
   const goalP = ((v.bioDefs || {}).goals || {}).prot || 150;
+  const key = dataKey(/^(workout|dose|weight|profile|measure|bloodwork)/) + ':' + [nights, prot, goalP, (v.doses || []).length].join(';');
+  if (tissueCache && tissueKey === key) return tissueCache;
   const strength = {}; (v.body.muscles || []).forEach(m => { if (m.strength != null) strength[m.slug] = m.strength; });
   const age = (L.specimen(v.profile || {}) || {}).age;
   const wk = Object.keys(v.weights || {}).sort().pop(), bodyweight = wk ? v.weights[wk] : (v.profile || {}).weight || null;
@@ -119,7 +135,7 @@ export function tissueNow() {
   tissueKey = key;
   return tissueCache;
 }
-const acwrLabel = r => r === null ? ['not enough history', 'var(--t3)'] : r > 1.5 ? ['spike — ramping faster than you adapt', '#ff453a']
+const acwrLabel = (r, why) => r === null ? [why === 'off' ? 'no training in 4 weeks' : why === 'back' ? 'first week back · ratio starts next week' : 'needs 3 weeks of history', 'var(--t3)'] : r > 1.5 ? ['spike — ramping faster than you adapt', '#ff453a']
   : r > 1.3 ? ['ramping up', '#ffb340'] : r >= 0.8 ? ['steady', GREEN] : ['lighter than usual', '#40c8e0'];
 const MNAME = s => (window.ARK_MNAME || {})[s] || s;
 
@@ -128,7 +144,7 @@ function loadCard() {
   if (!v.workouts.length) return '';
   const T = tissueNow();
   const ms = Object.values(T.muscles).filter(m => m.weekSets > 0 || m.chronicSets > 0).sort((a, b) => b.weekSets - a.weekSets).slice(0, 8);
-  const lab = acwrLabel(T.acwr);
+  const lab = acwrLabel(T.acwr, T.acwrWhy);
   const alerts = Object.values(T.tendons).filter(x => x.status === 'spike');
   const max = Math.max(22, ...ms.map(m => m.weekSets));
   return `<section class="card frost tl-card" data-act="load-sheet" role="button" tabindex="0" aria-label="Training load details">
@@ -147,7 +163,7 @@ function loadSheet() {
   openSheet({
     id: 'load', title: 'Training load',
     render: () => {
-      const T = tissueNow(), lab = acwrLabel(T.acwr);
+      const T = tissueNow(), lab = acwrLabel(T.acwr, T.acwrWhy);
       const ms = Object.values(T.muscles).sort((a, b) => b.weekSets - a.weekSets);
       const ts = Object.values(T.tendons).sort((a, b) => b.acute - a.acute);
       const stc = { spike: '#ff453a', building: '#40c8e0', steady: GREEN, detraining: '#ffb340', untrained: 'var(--t3)' };
@@ -341,7 +357,7 @@ function renderWorkout() {
   H += `<div class="wo-head"><input class="wo-name" data-wo-name value="${esc(W.name || defaultName())}" maxlength="60" aria-label="Workout name">
     <div class="sub">${W.edit ? fmtDay(W.edit.date, { weekday: 'long', day: 'numeric', month: 'long' }) : W.template ? 'Template — nothing is logged'
       : new Date(W.start).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) + ' · <span class="num" data-elapsed></span>'}</div>
-    <textarea class="wo-notes" data-wo-notes rows="1" placeholder="Notes" maxlength="400">${esc(W.notes || '')}</textarea></div>`;
+    <textarea class="wo-notes" data-wo-notes aria-label="Workout notes" rows="1" placeholder="Notes" maxlength="400">${esc(W.notes || '')}</textarea></div>`;
   if (!W.ex.length) H += `<div class="empty">Add your first exercise.<br>Numbers from last time appear next to every set.</div>`;
   W.ex.forEach((ex, x) => {
     const lastEx = lastExFor(ex.n), p0 = placeholder(ex, ex.sets.findIndex(isWork));
@@ -416,7 +432,11 @@ export function restTick() {
     if (!restTm) restTm = setInterval(restTick, 250);
   } else {
     if (W && W.restEnd) { W.restEnd = 0; changed({ silent: true }); chime(); haptic(); toast('Rest over — ' + nextSetHint().replace('Next: ', '')); }
-    if (bar && !bar.hidden) { bar.hidden = true; bar.innerHTML = ''; }
+    if (bar && !bar.hidden) {
+      const hd = bar.parentNode.querySelector('.wo-head'), y = hd ? hd.offsetTop : 0;
+      bar.hidden = true; bar.innerHTML = '';
+      if (hd) bar.parentNode.scrollTop -= y - hd.offsetTop;
+    }
     document.querySelectorAll('[data-rest]').forEach(el => { el.textContent = ''; });
     clearInterval(restTm); restTm = null;
     const ts = topSheet(); if (ts && ts.id === 'timer') ts.refresh();
@@ -469,7 +489,7 @@ function finish() {
         <div class="sub">That's your ${nth}${[, 'st', 'nd', 'rd'][nth % 100 > 10 && nth % 100 < 14 ? 0 : nth % 10] || 'th'} workout!</div></div>
       <section class="card frost hist" style="pointer-events:none"><b class="hist-t">${esc(session.name)}</b>
         <div class="sub">${esc(L.strongDay(session))}</div>
-        <div class="hm"><span>${icon('clock', 13)}${L.durShort(session.duration)}</span><span>${icon('dumbbell', 13)}${session.volume} ${u}</span><span>${icon('trophy', 13)}${L.prLabel(R.count)}</span></div>
+        <div class="hm"><span>${icon('clock', 13)}${L.durShort(session.duration)}</span><span>${icon('dumbbell', 13)}${Math.round(+session.volume || 0).toLocaleString('en-US')} ${u}</span><span>${icon('trophy', 13)}${L.prLabel(R.count)}</span></div>
         <div class="hx hx2 hx-h"><span>Exercise</span><span>Best Set</span></div>
         ${session.exercises.map(e => { const b = L.bestSet(e.sets); return `<div class="hx hx2"><span>${e.sets.length} × ${esc(e.n)}</span><span class="num">${b ? setTxt(b, u) : ''}</span></div>`; }).join('')}</section>
       ${hits.length ? `<div class="sec"><h2>New records</h2><span class="sub">${total} sets</span></div><section class="list frost">${hits.map(h => `<div class="li" style="--c:#ffd60a"><span class="ic">${icon('trophy', 18)}</span><span class="tx"><div class="tt">${esc(h.n)}</div><div class="st">${h.kind} · ${esc(PR_TXT[h.kind](h, u))}</div></span></div>`).join('')}</section>` : ''}
@@ -488,10 +508,11 @@ function pickerList() {
     && (pk.e === 'all' || (pk.e === 'other' ? !['barbell', 'dumbbell', 'machine', 'cable', 'bodyweight'].includes(e.e) : e.e === pk.e))
     && (!q || e.n.toLowerCase().includes(q) || (e.alias || []).some(a => a.toLowerCase().includes(q))));
   let H = '', letter = '';
+  const lastSets = lastSetsMap();
   lib.forEach(e => {
     const L1 = e.n.charAt(0).toUpperCase();
     if (L1 !== letter) { H += (letter ? '</section>' : '') + `<div class="pk-grp">${esc(L1)}</div><section class="list frost">`; letter = L1; }
-    const last = lastSetsFor(e.n), on = pk.sel.includes(e.n), has = inWorkout.has(e.n);
+    const last = lastSets.get(L.canonicalName(e.n)), on = pk.sel.includes(e.n), has = inWorkout.has(e.n);
     H += `<button class="li pk-i${on ? ' on' : ''}" data-act="pick-ex" data-n="${esc(e.n)}" ${has && !pk.replace ? 'disabled' : ''} aria-pressed="${on}">
       <span class="tx"><div class="tt">${esc(e.n)}</div><div class="st">${esc((e.m || []).slice(0, 2).map(MNAME).join(', '))}${last ? ' · last ' + last.slice(0, 2).map(s => fmt1(s.w) + '×' + s.r).join(', ') : ''}</div></span>
       <span class="pk-c">${has && !pk.replace ? icon('tick', 16) : on ? icon('tick', 16, 2.6) : ''}</span></button>`;
@@ -513,7 +534,7 @@ export function openPicker(group, replace = null) {
     id: 'picker', title: replace !== null ? 'Replace exercise' : 'Add exercises', full: true,
     left: `<button class="circle sm btn-glass" data-act="sheet-close" aria-label="Close">${icon('x', 16)}</button>`,
     right: pickerRight(),
-    render: () => `<input class="inp" type="search" placeholder="Search ${library().length} exercises" data-pk-search value="${esc(pk.q)}" autocomplete="off" style="margin-bottom:10px">
+    render: () => `<input class="inp" type="search" placeholder="Search ${library().length} exercises" data-pk-search value="${esc(pk.q)}" autocomplete="off" enterkeyhint="search" aria-label="Search exercises" style="margin-bottom:10px">
       <div class="chips scroll1" style="margin-bottom:8px"><button class="chip ${pk.g === 'all' ? 'on' : ''}" data-act="pk-group" data-g="all">Any body part</button>${Object.keys(GROUPS).map(g =>
         `<button class="chip ${pk.g === g ? 'on' : ''}" data-act="pk-group" data-g="${g}">${GROUPS[g][0]}</button>`).join('')}</div>
       <div class="chips scroll1" style="margin-bottom:6px">${EQUIP.map(([k, l]) => `<button class="chip ${pk.e === k ? 'on' : ''}" data-act="pk-equip" data-e="${k}">${k === 'all' ? 'Any equipment' : l}</button>`).join('')}</div>
@@ -532,8 +553,7 @@ function libSheet() {
   pk = { q: '', g: 'all', e: 'all', sel: [], replace: 'lib' };
   openSheet({
     id: 'picker', title: 'Exercises', full: true,
-    left: `<button class="circle sm btn-glass" data-act="sheet-close" aria-label="Close">${icon('x', 16)}</button>`,
-    render: () => `<input class="inp" type="search" placeholder="Search ${library().length} exercises" data-pk-search value="${esc(pk.q)}" autocomplete="off" style="margin-bottom:10px">
+    render: () => `<input class="inp" type="search" placeholder="Search ${library().length} exercises" data-pk-search value="${esc(pk.q)}" autocomplete="off" enterkeyhint="search" aria-label="Search exercises" style="margin-bottom:10px">
       <div class="chips scroll1" style="margin-bottom:8px"><button class="chip ${pk.g === 'all' ? 'on' : ''}" data-act="pk-group" data-g="all">Any body part</button>${Object.keys(GROUPS).map(g =>
         `<button class="chip ${pk.g === g ? 'on' : ''}" data-act="pk-group" data-g="${g}">${GROUPS[g][0]}</button>`).join('')}</div>
       <div class="chips scroll1" style="margin-bottom:6px">${EQUIP.map(([k, l]) => `<button class="chip ${pk.e === k ? 'on' : ''}" data-act="pk-equip" data-e="${k}">${k === 'all' ? 'Any equipment' : l}</button>`).join('')}</div>
@@ -614,7 +634,7 @@ function sessionSheet(i) {
       if (!w) return `<div class="empty">This session has been deleted.</div>`;
       const u = w.unit || unit(), rec = records()[idx] || { count: 0, marks: [] };
       return `<div class="sub sess-stamp">${esc(L.strongStamp(w))}</div>
-      <div class="hm sess-hm">${w.duration ? `<span>${icon('clock', 15)}${L.durShort(w.duration)}</span>` : ''}<span>${icon('dumbbell', 15)}${Math.round(L.workoutVolume(w))} ${u}</span><span>${icon('trophy', 15)}${L.prLabel(rec.count)}</span></div>
+      <div class="hm sess-hm">${w.duration ? `<span>${icon('clock', 15)}${L.durShort(w.duration)}</span>` : ''}<span>${icon('dumbbell', 15)}${Math.round(L.workoutVolume(w)).toLocaleString('en-US')} ${u}</span><span>${icon('trophy', 15)}${L.prLabel(rec.count)}</span></div>
       ${!(w.exercises || []).length ? `<p class="sub" style="line-height:1.5">Logged before ARK kept exercises — only the groups were saved: ${esc(Object.keys(w.sets || {}).map(k => k + (w.sets[k] ? " " + w.sets[k] + " sets" : "")).join(" · ") || (w.labels || []).join(" · ") || "none")}.</p>` : ""}
       <div class="sess-ex">${(w.exercises || []).map((e, x) => `<section class="sx${e.ss ? ' ss' : ''}"${e.ss ? ` style="--ssc:${ssColor(e.ss)}"` : ''}>
         <div class="sx-h"><button class="ex-name" data-act="ex-hist" data-n="${esc(e.n)}"><b>${esc(e.n)}</b></button>

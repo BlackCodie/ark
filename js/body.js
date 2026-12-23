@@ -13,13 +13,13 @@
    ARK_LOGIC, so it answers instantly and agrees with the PC.
    ══════════════════════════════════════════════════════════════════════ */
 import {
-  L, state, view, emit, emitUndoable, dropPending, changed, esc, icon, today, shiftDay, fmt1, fmtDay, ringSvg, sparkSvg, barsSvg,
+  L, state, view, rawView, emit, emitUndoable, dropPending, unsent, changed, esc, icon, today, shiftDay, fmt1, fmtDay, ringSvg, sparkSvg, barsSvg,
   haptic, toast, openSheet, topSheet, closeSheet, scheduleSync, daysBetween,
 } from './core.js';
 import { GROUPS, syncButton, bioPatch, MOODS } from './views.js';
 import { startForMuscles, tissueNow } from './train.js';
 import { secMind } from './mind.js';
-import { standing, fmtAmt, usualOf, hm } from './doses.js';
+import { standing, regulars, fmtAmt, usualOf, hm } from './doses.js';
 import { logRows } from './logui.js';
 import { hormoneRows } from './hormones.js';
 import { rebuildNow } from './rebuild.js';
@@ -30,10 +30,10 @@ const MODES = [['status', 'Status'], ['strength', 'Strength'], ['mobility', 'Mob
 const SECTIONS = [['ba-scan', 'Scanner'], ['ba-vit', 'Biometric'], ['ba-sys', 'Systems'], ['ba-dev', 'Develop'], ['ba-mind', 'Mind'], ['ba-mic', 'Supplements'], ['ba-endo', 'Endocrine']];
 const STATE_LBL = {
   fresh: ['Fresh', '#30d158'], recovering: ['Recovering', '#ffb340'], ready: ['Ready', '#40c8e0'],
-  detrained: ['Detrained', '#ff6b5a'], untouched: ['Untouched', 'rgba(235,240,245,.5)'],
+  detrained: ['Detrained', '#ff6b5a'], untouched: ['Untouched', 'var(--t3)'],
 };
 const SW_TYPE_COLORS = { push: '#f87171', pull: '#818cf8', legs: '#22c55e', core: '#a78bfa', full: '#22d3ee' };
-const REGEN_LBL = { dormant: ['Dormant', 'rgba(235,240,245,.45)'], charging: ['Charging', '#ffb340'], primed: ['Primed', '#30d158'], detraining: ['Detraining', '#ffb340'], atrophy: ['Losing', '#ff6b5a'] };
+const REGEN_LBL = { dormant: ['Dormant', 'var(--t3)'], charging: ['Charging', '#ffb340'], primed: ['Primed', '#30d158'], detraining: ['Detraining', '#ffb340'], atrophy: ['Losing', '#ff6b5a'] };
 const SORE_COLORS = ['rgba(34,197,94,.6)', 'rgba(234,179,8,.8)', 'rgba(249,115,22,.9)', 'rgba(239,68,68,.95)', '#dc2626'];
 const SORE_LBL = ['None', 'Mild', 'Sore', 'High', 'Injured'];
 
@@ -189,7 +189,7 @@ function secRecovery(v) {
   const byImp = S.slice().sort((a, b) => b.imprint - a.imprint);
   H += card(`<div class="radar-row"><div>${radarSvg(S)}</div><div class="np">
     <div class="hl">Strength imprint</div><div class="why">How strong each group is for your body weight — your best lifts against population standards. Further out is stronger.</div>
-    ${byImp.map(s => `<div class="pick">${esc(s.name.charAt(0) + s.name.slice(1).toLowerCase())}<span class="tag" style="--c:${s.imprint >= 50 ? '#30d158' : s.imprint >= 20 ? '#ffb340' : 'rgba(235,240,245,.45)'}">${s.imprint}%</span></div>`).join('')}
+    ${byImp.map(s => `<div class="pick">${esc(s.name.charAt(0) + s.name.slice(1).toLowerCase())}<span class="tag" style="--c:${s.imprint >= 50 ? '#30d158' : s.imprint >= 20 ? '#ffb340' : 'var(--t3)'}">${s.imprint}%</span></div>`).join('')}
   </div></div>`, 'tight').replace('card frost tight', 'card frost tight" style="margin-top:10px');
   return H;
 }
@@ -205,7 +205,7 @@ function secProfile(v) {
   const sp = L.specimen(p);
   const career = v.career || { logged: v.workouts.length, prior: 0 };
   const total = career.logged + career.prior;
-  const rank = total >= 400 ? ['VETERAN', '#ffd60a'] : total >= 150 ? ['ADVANCED', '#30d158'] : total >= 50 ? ['INTERMEDIATE', '#40c8e0'] : ['NOVICE', 'rgba(235,240,245,.6)'];
+  const rank = total >= 400 ? ['VETERAN', '#ffd60a'] : total >= 150 ? ['ADVANCED', '#30d158'] : total >= 50 ? ['INTERMEDIATE', '#40c8e0'] : ['NOVICE', 'var(--t2)'];
   let H = `<div style="margin:-2px 2px 10px"><span class="badge" style="--bc:${rank[1]}">${rank[0]} · ${career.logged} LOGGED${career.prior ? ' + ' + career.prior + ' PRIOR' : ''}</span></div>`;
   const val = (k, u) => {
     const x = v.profile[k];
@@ -283,12 +283,12 @@ function readinessCard(v, t) {
   // Not scored yet today (nothing logged): show the last score, dimmed and dated, rather than an empty ring.
   let back = null; if (r == null) for (let i = 1; i <= 3 && back == null; i++) { const x = v.readiness[shiftDay(t, -i)]; if (x != null) back = { v: x, i }; }
   const rv = r != null ? r : back ? back.v : null;
-  const col = rv == null ? 'rgba(235,240,245,.3)' : rv >= 80 ? '#30d158' : rv >= 60 ? '#ffd60a' : rv >= 40 ? '#ff9f0a' : '#ff453a';
+  const col = rv == null ? 'var(--t3)' : rv >= 80 ? '#30d158' : rv >= 60 ? '#ffd60a' : rv >= 40 ? '#ff9f0a' : '#ff453a';
   const lbl = rv == null ? 'Log data to score' : rv >= 90 ? 'Elite condition' : rv >= 80 ? 'Peak ready' : rv >= 70 ? 'Good to train' : rv >= 55 ? 'Train smart' : rv >= 40 ? 'Go light' : 'Recover';
   const hist = [13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0].map(i => v.readiness[shiftDay(t, -i)]);
   const pres = hist.filter(x => x != null);
   const sub = r != null ? "From today's vitals — the same score your PC shows"
-    : back ? (back.i === 1 ? "Yesterday's score" : back.i + ' days ago') + ' — sleep, energy or protein today updates it' : 'Sleep, energy, mood, water or protein — any one starts it';
+    : back ? (back.i === 1 ? "Yesterday's score" : back.i + ' days ago') + ' — sleep, energy or mood today updates it' : 'Sleep, energy, mood or stress — any one starts it';
   return card(`<div class="row" style="gap:16px">
       <div style="color:${col}${r == null && back ? ';opacity:.55' : ''}">${ringSvg(rv == null ? 0 : rv / 100, col, 80, 9, rv == null ? '—' : Math.round(rv))}</div>
       <div style="flex:1"><div class="eyebrow">Readiness${r == null && back ? ' · not scored today' : ''}</div><div style="font-size:1.2rem;font-weight:700;margin-top:2px">${lbl}</div>
@@ -351,19 +351,16 @@ function secMicros(v) {
   if (!D || !D.micros || !D.micros.length) return card(`<div class="empty">Micronutrient tracking appears after the first sync.</div>`);
   const amt = (v.bio[t] || {}).micros || {}, doses = v.doses || [];
   const fmtN = n => n >= 1000 ? (n / 1000).toFixed(n % 1000 === 0 ? 0 : 1) + 'k' : (n % 1 === 0 ? '' + n : (+n).toFixed(1));
-  // What you actually take comes first: logged on 3+ different days in the last 30 (dose log or a day's total),
-  // most recent first. One-offs and the ones you never take follow as slim rows — still one list.
-  const last = {}, daysOf = {}, cut30 = shiftDay(t, -30);
-  const saw = (k, d) => { if (!d) return; if (!last[k] || d > last[k]) last[k] = d; if (d >= cut30) (daysOf[k] = daysOf[k] || new Set()).add(d); };
-  // only real logs make a supplement one you take — carried days (logic/carry.ts) do not
-  const R0 = v.raw || v;
-  (R0.doses || []).forEach(x => saw(x.k, String(x.at || '').slice(0, 10)));
-  Object.keys(R0.bio || {}).forEach(d => { const mc = (R0.bio[d] || {}).micros || {}; Object.keys(mc).forEach(k => { if (mc[k] > 0) saw(k, d); }); });
+  // The last day each was logged, for the slim rows ("last 3 Oct").
+  const last = {}, raw = rawView(), saw = (k, d) => { if (d && (!last[k] || d > last[k])) last[k] = d; };
+  (raw.doses || []).forEach(x => saw(x.k, L.dayKey(new Date(x.at))));
+  Object.keys(raw.bio || {}).forEach(d => { const mc = (raw.bio[d] || {}).micros || {}; Object.keys(mc).forEach(k => { if (mc[k] > 0) saw(k, d); }); });
+  // What you actually take comes first (doses.js regulars). One-offs and the ones you never take follow as slim rows — still one list.
   const order = [...(D.cats || []).flatMap(c => D.micros.filter(m => m.cat === c)), ...D.micros.filter(m => !(D.cats || []).includes(m.cat))];
-  const used = order.filter(m => daysOf[m.k] && daysOf[m.k].size >= 3).sort((x, y) => (last[y.k] || '').localeCompare(last[x.k] || ''));
+  const used = regulars(v, t);
   const rest = order.filter(m => !used.includes(m));
   const goals = used.filter(m => !m.limit), hit = goals.filter(m => (amt[m.k] || 0) >= m.goal).length;
-  let H = `<div class="sub" style="margin:-4px 2px 8px;line-height:1.45">${used.length ? hit + ' of ' + goals.length + ' you take at target today · ' : ''}the + button logs your usual dose; tap a row to change the amount or time. Amounts in blood are estimates from dose times and average kinetics (±30–50 %), not lab values.</div>`;
+  let H = `<div class="sub" style="margin:-4px 2px 8px;line-height:1.45">${used.length ? hit + ' of ' + goals.length + ' you take at target today. ' : ''}The + button logs your usual dose; tap a row to change the amount or time. Amounts in blood are estimates from dose times and average kinetics (±30–50 %), not lab values.</div>`;
   const row = (m, slim) => {
     const a = amt[m.k] || 0, saf = L.microSafety(m.k, a), over = (saf && saf.level === 'over') || (m.limit && a > (m.goal || 0));
     const pct = m.limit ? (a > 0 ? 1 : 0) : Math.min(1, a / (m.goal || 1));
@@ -384,7 +381,7 @@ function secMicros(v) {
         ${step ? `<button class="mic2-add${u ? ' mine' : ''}" data-act="dose-quick" data-k="${m.k}" data-v="${step}" aria-label="Log ${u ? 'your usual ' : ''}${fmtN(step)} ${esc(m.unit)} of ${esc(m.name)} now">+${fmtN(step)}<small>${esc(m.unit)}</small></button>` : ''}</div>`;
   };
   // One list: what you take (full rows, most recent first), then everything else as slim rows.
-  H += card(used.map(m => row(m, false)).join('') + (used.length && rest.length ? `<div class="mic2-sep">Rarely or never in the last 30 days</div>` : '') + rest.map(m => row(m, !!used.length)).join(''), 'tight mic-list');
+  H += card(used.map(m => row(m, false)).join('') + (used.length && rest.length ? `<div class="mic2-sep">Not one of your regulars</div>` : '') + rest.map(m => row(m, !!used.length)).join(''), 'tight mic-list');
   return H;
 }
 
@@ -403,7 +400,7 @@ function secEndo(v) {
     `<button class="chip" ${n.can ? 'data-act="ba-jump" data-sec="ba-vit"' : 'disabled'} style="height:32px;font-size:.78rem">${esc(n.label)}</button>`).join('')}</div>`;
   if ((E.derived || []).length) H += `<div class="eyebrow" style="margin:12px 2px 6px">Overall</div><div class="der2">${E.derived.map(D => {
     const col = D.invert ? (D.score >= 65 ? '#ff6b5a' : D.score >= 45 ? '#ffb340' : '#30d158') : (D.score >= 65 ? '#30d158' : D.score >= 45 ? '#ffb340' : '#ff6b5a');
-    return `<div class="der" style="--dc:${D.c}"><div class="n">${D.ic} ${esc(D.name)}</div><div class="v ${D.ordinal ? 'ord' : ''}" style="color:${col}">${D.ordinal ? esc(D.label) : D.score}</div>
+    return `<div class="der" style="--dc:${D.c}"><div class="n">${D.ic} ${esc(D.name)}</div><div class="v ${D.ordinal ? 'ord' : ''}" style="--vc:${col}">${D.ordinal ? esc(D.label) : D.score}</div>
       ${D.ordinal ? '' : `<div class="t"><i style="width:${D.score}%;background:${col}"></i></div>`}<div class="note">${esc(D.note || '')}</div></div>`;
   }).join('')}</div>`;
   return H + bloodCard(v);
@@ -694,7 +691,7 @@ function muscleSheet(slug) {
       const vol = m.vol30 || 0;
       const T = tissueNow(), tm = T.muscles[slug] || null;
       const tens = tm ? tm.tendons.map(k => T.tendons[k]).filter(Boolean) : [];
-      const TST = { spike: ['Load spike', '#ff453a'], building: ['Building', '#40c8e0'], steady: ['Steady', '#30d158'], detraining: ['Detraining', '#ffb340'], untrained: ['Untrained', 'rgba(235,240,245,.5)'] };
+      const TST = { spike: ['Load spike', '#ff453a'], building: ['Building', '#40c8e0'], steady: ['Steady', '#30d158'], detraining: ['Detraining', '#ffb340'], untrained: ['Untrained', 'var(--t3)'] };
       const zc = !tm || tm.weekSets < 6 ? '#ffb340' : tm.weekSets <= 20 ? '#30d158' : '#ff9f0a';
       const tile = (c, k, val, unit, sub, bar) => `<div class="mt" style="--c:${c}"><div class="k">${k}</div><div class="v num">${val}<small>${unit}</small></div>
         ${bar != null ? `<div class="b"><i style="width:${Math.max(0, Math.min(100, bar))}%"></i></div>` : ''}<div class="s">${sub}</div></div>`;
@@ -708,7 +705,7 @@ function muscleSheet(slug) {
           ? tile('#30d158', 'Strength', tm.strength.score, '/100', esc(tm.strength.level) + ' · ' + tm.strength.rel + '× body weight', tm.strength.score)
           : tile('#30d158', 'Strength', '—', '', 'log a main lift for an estimate', null)}</button>
         ${tile('#40c8e0', 'Mobility', m.mobility > 0 ? fmt1(m.mobility) : '—', m.mobility > 0 ? '/10' : '', 'estimated · training + mobility work', m.mobility > 0 ? m.mobility * 10 : null)}
-        <button class="mt-btn" data-act="tendon-why" data-slug="${slug}" aria-label="How tendon capacity is estimated">${tile(tCap === null ? 'rgba(235,240,245,.5)' : tCap >= 65 ? '#30d158' : tCap >= 52 ? '#40c8e0' : '#ffb340', 'Tendon capacity', tCap === null ? '—' : tCap, tCap === null ? '' : '/100', tens.length ? (tCap <= 51 ? 'untrained baseline · ' : '') + esc(tens.map(x => x.name.replace(/ tendon$/i, '')).join(' · ')) : 'no tendon mapped', tCap)}</button>
+        <button class="mt-btn" data-act="tendon-why" data-slug="${slug}" aria-label="How tendon capacity is estimated">${tile(tCap === null ? 'var(--t3)' : tCap >= 65 ? '#30d158' : tCap >= 52 ? '#40c8e0' : '#ffb340', 'Tendon capacity', tCap === null ? '—' : tCap, tCap === null ? '' : '/100', tens.length ? (tCap <= 51 ? 'untrained baseline · ' : '') + esc(tens.map(x => x.name.replace(/ tendon$/i, '')).join(' · ')) : 'no tendon mapped', tCap)}</button>
         <button class="mt-btn" data-act="ar-why" data-slug="${slug}" aria-label="Why this androgen-receptor estimate">${tile('#bf5af2', 'AR sensitivity', tm ? tm.ar : '—', tm ? '/100' : '', tm && tm.arDrivers[0] ? (tm.arDrivers[0].d > 0 ? '▲ ' : '▼ ') + esc(tm.arDrivers[0].label) : 'estimate · tap for why', tm ? tm.ar : null)}</button>
         ${(() => { const V = volOf(v, slug, m); return tile(V.color, 'Weekly volume', fmt1(m.weekSets || 0), ' / ' + V.mavLo + '–' + V.mavHi, esc(V.label), V.mrv ? (m.weekSets || 0) / V.mrv * 100 : null); })()}
         ${(() => { const R = recOf(v, slug, m); return R && R.recNow != null ? tile(st[1], 'Recovery', Math.round(R.recNow), '%', R.readyIn ? 'fully back in ~' + R.readyIn + ' h' : 'fully back · ' + ago(m.hoursSince || 0), R.recNow) : tile(st[1], 'Recovery', m.hoursSince == null ? '—' : ago(m.hoursSince).replace(' ago', ''), '', 'since last trained · ' + st[0].toLowerCase(), null); })()}
@@ -736,7 +733,8 @@ function muscleSheet(slug) {
 }
 
 /* ── Analysis: one muscle in charts (logic/muscle.ts + logic/charts.ts — the same charts the PC draws) ── */
-const CH_PAL = { fg: 'rgba(235,240,245,.92)', dim: 'rgba(235,240,245,.5)', grid: 'rgba(255,255,255,.08)', accent: '#40c8e0', band: 'rgba(48,209,88,.14)', warn: '#ff9f0a', good: '#30d158' };
+L.VOLUME_ZONE.none.color = 'var(--t3)';   // near-white on the light theme otherwise
+const CH_PAL = { fg: 'var(--t1)', dim: 'var(--t2)', grid: 'var(--sep)', accent: '#40c8e0', band: 'rgba(48,209,88,.14)', warn: '#ff9f0a', good: '#30d158' };
 function analysisBlock(v, slug, m) {
   const t = today(), p = v.profile || {}, w = latestWeight(v) || (+p.weight || null), age = L.specimen(p).age;
   const A = L.muscleAnalytics({ sessions: v.workouts || [], slug, today: t, bodyweight: w, sex: p.sex, antagonists: L.ANTAGONISTS });
@@ -814,7 +812,7 @@ function whySheet(slug, kind) {
       }
       const ts = m.tendons.map(k => T.tendons[k]).filter(Boolean);
       if (!ts.length) return '<div class="empty">No tendon is mapped to this muscle.</div>';
-      const stc = { spike: ['Load spike', '#ff453a'], building: ['Building', '#40c8e0'], steady: ['Steady', '#30d158'], detraining: ['Detraining', '#ffb340'], untrained: ['Untrained', 'rgba(235,240,245,.5)'] };
+      const stc = { spike: ['Load spike', '#ff453a'], building: ['Building', '#40c8e0'], steady: ['Steady', '#30d158'], detraining: ['Detraining', '#ffb340'], untrained: ['Untrained', 'var(--t3)'] };
       return ts.map(t => `<section class="card frost tight" style="margin-bottom:10px"><div class="row" style="gap:12px"><b style="flex:1">${esc(t.name)}</b>
           <span class="tag" style="--c:${stc[t.status][1]}">${stc[t.status][0]}</span><b class="num" style="font-size:1.3rem">${t.capacity}</b></div>
           <div class="sub" style="margin:4px 0 6px">${t.heavyPerWeek ? 'Heavy loading ≈ ' + t.heavyPerWeek + ' per week lately' : 'No heavy loading in the last weeks'}${t.acwr !== null ? ' · load ratio ' + t.acwr : ''}</div>
@@ -927,7 +925,7 @@ function systemsNow(v) {
   const inp = { today: t, bio: v.bio || {}, age: sp.age, sex: p.sex || null, height: +p.height || null, weight: w, bodyfat: p.bodyfat != null && p.bodyfat !== '' ? +p.bodyfat : null, vo2max: +p.vo2max || null };
   // Muscular strength (bench ÷ body weight vs age norms) or, without a bench, strength-training time (logic/systems.ts).
   try { inp.pressRatio = L.strengthForAge(tissueNow().lifts, w); inp.msaMinutes = L.trainingMinutes(v.workouts || [], t); } catch (e) { /* body age still works without them */ }
-  sysCache = { rows: L.systemsReport({ ...inp, endo: v.endo || null, blood: v.bloodwork || [], rebuild: rebuildNow(v), injuries: Object.keys(L.activeInjuries(v.injuries || [], t)).length, coverage: v.body.coverage ?? null, coverage28: v.body.coverage28 ?? null }), age: L.bodyAge(inp) };
+  sysCache = { rows: L.systemsReport({ ...inp, endo: v.endo || null, blood: v.bloodwork || [], rebuild: rebuildNow(v), injuries: Object.keys(L.activeInjuries(v.injuries || [], t)).length, coverage: v.body.coverage ?? null, coverage28: v.body.coverage28 ?? null }), age: L.bodyAge({ ...inp, bio: rawView().bio || {} }) };   // body age reads only nights and readings you logged
   sysFor = k; return sysCache;
 }
 const GRADE = { good: ['#30d158', 'Good'], watch: ['#ffd60a', 'Watch'], poor: ['#ff453a', 'Needs work'] };
@@ -939,16 +937,16 @@ function secSystemsAll(v) {
 }
 function secSystems(v) {
   const R = systemsNow(v), A = R.age;
-  let H = card(R.rows.map(r => { const g = r.grade ? GRADE[r.grade] : ['var(--t4)', 'Not measured'];
+  let H = card(R.rows.map(r => { const g = r.grade ? GRADE[r.grade] : ['var(--t3)', r.tag || 'Not measured'];
     return `<div class="sys-r${r.key === 'growth' ? ' tap' : ''}"${r.key === 'growth' ? ' data-act="rebuild-sheet" role="button" tabindex="0" aria-label="Recovery and growth — open the model"' : ''}><span class="sys-ic">${r.icon}</span><div class="sys-t"><div class="sys-n"><b>${esc(r.name)}</b><span class="sys-g" style="--g:${g[0]}">${g[1]}</span></div>
       <div class="sub">${esc(r.line)}</div>${r.action ? `<div class="sys-a">→ ${esc(r.action)}</div>` : ''}${r.key === 'growth' ? `<div class="sys-a rb-open">How muscle recovery, hormones and protein connect ${icon('chev', 12)}</div>` : ''}</div>${r.score != null ? `<b class="num sys-s" style="color:${g[0]}">${r.score}</b>` : ''}</div>`; }).join(''), 'tight sys');
   H += `<div class="ba-h"><h2 style="font-size:1.05rem">Body age</h2><span class="k">from your markers · a range, not a verdict</span></div>`;
   H += card(A.known ? `<div class="bage"><div><div class="bage-n num" style="color:${A.bodyAge <= A.age ? '#30d158' : A.bodyAge - A.age <= 3 ? '#ffd60a' : '#ff9f0a'}">${A.bodyAge}</div><div class="sub">likely ${A.low}–${A.high} · you are ${A.age}</div></div>
       ${A.lever ? `<div class="bage-l"><b>Biggest lever</b><span>${esc(A.lever.text)}</span></div>` : ''}</div>
-    <div class="bage-m">${A.markers.map(m => `<div><span>${esc(m.label)}<small>${esc(m.value)} · ${esc(m.ref)}</small></span><b class="num" style="color:${m.years > 0.3 ? '#ff9f0a' : m.years < -0.3 ? '#30d158' : 'var(--t2)'}">${m.years > 0 ? '+' : ''}${m.years} yr</b></div>`).join('')}</div>
+    <div class="bage-m">${A.markers.map(m => `<div><span>${esc(m.label)}<small>${esc(m.value)} · ${esc(m.ref)}</small></span><b class="num" style="color:${m.years > 0.3 ? '#ff9f0a' : m.years < -0.3 ? '#30d158' : 'var(--t2)'}">${m.years > 0 ? '+' : ''}${m.years}&nbsp;yr</b></div>`).join('')}</div>
     ${A.missing.length ? `<p class="sub" style="line-height:1.45;margin:8px 0 0">Not included yet: ${esc(A.missing.join(' · '))}.</p>` : ''}
     <p class="sub" style="line-height:1.45;margin:6px 0 0">Each marker's published risk turned into years (mortality doubles about every 8 years). Markers overlap, so it is a range — steer by it, don't diagnose with it.</p>`
-    : `<div class="empty" style="padding:6px">${esc(A.why)}</div>${A.age == null ? `<button class="btn btn-glass block" style="margin:4px 0 8px" data-act="body-profile">Set your birthday</button>` : ''}${A.markers.length ? `<div class="bage-m">${A.markers.map(m => `<div><span>${esc(m.label)}<small>${esc(m.value)}</small></span><b class="num">${m.years > 0 ? '+' : ''}${m.years} yr</b></div>`).join('')}</div>` : ''}`);
+    : `<div class="empty" style="padding:6px">${esc(A.why)}</div>${A.age == null ? `<button class="btn btn-glass block" style="margin:4px 0 8px" data-act="body-profile">Set your birthday</button>` : ''}${A.markers.length ? `<div class="bage-m">${A.markers.map(m => `<div><span>${esc(m.label)}<small>${esc(m.value)}</small></span><b class="num">${m.years > 0 ? '+' : ''}${m.years}&nbsp;yr</b></div>`).join('')}</div>` : ''}`);
   return H;
 }
 
@@ -1051,8 +1049,8 @@ const devActions = {
   },
   'inj-del'() {
     const id = injDraft.id;
-    const evs = state.pending.filter(e => !e.seq && e.type === 'injury.set' && e.data.injury && e.data.injury.id === id);
-    const onPc = !!((state.snapshot && state.snapshot.injuries) || []).some(j => j.id === id);
+    const evs = state.pending.filter(e => unsent(e) && e.type === 'injury.set' && e.data.injury && e.data.injury.id === id);
+    const onPc = !!((state.snapshot && state.snapshot.injuries) || []).some(j => j.id === id) || state.pending.some(e => !unsent(e) && e.type === 'injury.set' && e.data.injury && e.data.injury.id === id);
     closeSheet(topSheet());
     if (!onPc) { evs.forEach(e => dropPending(e.id)); toast('Injury removed'); return; }
     if (!confirm('Delete this injury record? Marking it healed keeps the history. ARK on your PC keeps a copy you can restore.')) return;
@@ -1087,7 +1085,7 @@ export const actions = {
     emit('bloodwork.add', { entry }); closeSheet(topSheet()); haptic(); toast('🧪 ' + entry.marker + ' saved');
   },
   'blood-del'(d) {
-    const ev = state.pending.find(e => !e.seq && e.type === 'bloodwork.add' && e.data.entry && e.data.entry.id === d.id);
+    const ev = state.pending.find(e => unsent(e) && e.type === 'bloodwork.add' && e.data.entry && e.data.entry.id === d.id);
     if (ev) { dropPending(ev.id); toast('Result removed'); return; }
     if (!confirm('Delete this lab result? ARK on your PC keeps a copy you can restore.')) return;
     emitUndoable('bloodwork.del', { id: d.id }, 'Result deleted');

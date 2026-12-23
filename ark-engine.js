@@ -27,7 +27,7 @@
  * than the point estimate becoming confident and wrong.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DISCLAIMERS = exports.BASELINE_INPUT_LEVERAGE = exports.TREND_EPSILON = exports.SIMULATION = exports.EVENT_INPUTS = exports.IMPUTE_WEIGHT = exports.IMPUTE_SD = exports.CARRY_DECAY = exports.PERSIST_DAYS = exports.CONFIDENCE = exports.EVIDENCE_QUALITY = exports.EVIDENCE_SD_MULTIPLIER = exports.BIO_AGE_YEARS_PER_10_POINTS = exports.LIFESTYLE_SENSITIVITY = exports.SEX_BASELINE = exports.AGE_EFFECTS = exports.REFERENCE = exports.LATENT_HALF_LIFE_DAYS = exports.LATENT_BASELINE = exports.HALF_LIFE_DAYS = exports.SCORE_MAX = exports.SCORE_MIN = exports.NEUTRAL_SCORE = exports.ENGINE_VERSION = void 0;
+exports.DISCLAIMERS = exports.BASELINE_INPUT_LEVERAGE = exports.TREND_MIN_CHANGE = exports.TREND_EPSILON = exports.SIMULATION = exports.EVENT_INPUTS = exports.IMPUTE_WEIGHT = exports.IMPUTE_SD = exports.CARRY_DECAY = exports.PERSIST_DAYS = exports.CONFIDENCE = exports.EVIDENCE_QUALITY = exports.EVIDENCE_SD_MULTIPLIER = exports.BIO_AGE_YEARS_PER_10_POINTS = exports.LIFESTYLE_SENSITIVITY = exports.SEX_BASELINE = exports.AGE_EFFECTS = exports.REFERENCE = exports.LATENT_HALF_LIFE_DAYS = exports.LATENT_BASELINE = exports.HALF_LIFE_DAYS = exports.SCORE_MAX = exports.SCORE_MIN = exports.NEUTRAL_SCORE = exports.ENGINE_VERSION = void 0;
 exports.ENGINE_VERSION = '1.0.0';
 /**
  * NORMALISATION ANCHOR
@@ -338,6 +338,8 @@ exports.SIMULATION = {
 };
 /** Trend classification threshold, score units per day. */
 exports.TREND_EPSILON = 0.25;
+/** Points the estimate itself must have moved over about a week to be called rising or falling. */
+exports.TREND_MIN_CHANGE = 2;
 /**
  * INPUT LEVERAGE PRIORS — relative importance of each input for confidence
  * accounting when it cannot be derived from graph topology alone (for example
@@ -2633,11 +2635,11 @@ function hormonalMomentum(momentum) {
     const note = signed > 1.5
         ? 'Improving. Current behaviour is moving the system in the right direction.'
         : signed > 0.3
-            ? 'Drifting upward.'
+            ? 'Current behaviour points slightly upward.'
             : signed > -0.3
                 ? 'Stable. The system is near equilibrium with current behaviour.'
                 : signed > -1.5
-                    ? 'Drifting downward.'
+                    ? 'Current behaviour points slightly downward.'
                     : 'Declining. Current behaviour is moving the system the wrong way.';
     return { score: S(norm), note };
 }
@@ -2924,7 +2926,14 @@ function estimateEndocrineState(history0, options = {}) {
         confidenceSum += confidence.value;
         intervalWidthSum += hi - lo;
         const mom = sim.momentum[key];
-        const trend = mom > constants_1.TREND_EPSILON ? 'rising' : mom < -constants_1.TREND_EPSILON ? 'falling' : 'stable';
+        // "Rising over recent days" must be true of the days shown: momentum is the pull toward the target, and growth
+        // hormone read "rising" beside a chart that fell from 65 to 58 (2026-12-23). With a week of estimates the trend is
+        // their change, and only when the pull agrees; before that, the pull alone.
+        const past = sim.daily.length >= 5 ? sim.daily[Math.max(0, sim.daily.length - 8)] : null;
+        const moved = past ? score - (0, hormones_1.unitToScore)(past.hormones[key]) : null;
+        const trend = moved === null
+            ? (mom > constants_1.TREND_EPSILON ? 'rising' : mom < -constants_1.TREND_EPSILON ? 'falling' : 'stable')
+            : moved >= constants_1.TREND_MIN_CHANGE && mom > 0 ? 'rising' : moved <= -constants_1.TREND_MIN_CHANGE && mom < 0 ? 'falling' : 'stable';
         const drivers = attributeDrivers(key, sim.latent, sim.median, latest.inputs.age);
         // Days for one time constant of the remaining gap to close, if behaviour holds.
         const gap = Math.abs(sim.targets[key] - sim.median[key]);

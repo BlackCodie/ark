@@ -5,7 +5,7 @@
    Every change is still an event the PC applies (logic/src/sync.ts).
    ══════════════════════════════════════════════════════════════════════ */
 import {
-  L, state, view, rawView, emit, emitMany, emitUndoable, dropPending, changed, esc, icon, today, fmt1, fmtDay, fmtMins, ago,
+  L, state, view, rawView, emit, emitMany, emitUndoable, dropPending, unsent, changed, esc, icon, today, fmt1, fmtDay, fmtMins, ago,
   openSheet, closeSheet, topSheet, toast, haptic, hubBase, syncNow, copyText, applyTheme, pcAgeMin, pcAsOf,
 } from './core.js';
 import { PILLAR, pillarColor } from './views.js';
@@ -479,7 +479,7 @@ export function appearanceChips() {
 /* ══════════════ fixing past entries ══════════════ */
 /** Remove a queued-but-unsent creation outright; otherwise send the delete. */
 function undoOrDelete(match, type, data, msg) {
-  const ev = state.pending.find(e => !e.seq && match(e));
+  const ev = state.pending.find(e => unsent(e) && match(e));
   if (ev) { dropPending(ev.id); haptic(); toast(msg); return; }
   emitUndoable(type, data, msg);
 }
@@ -603,7 +603,9 @@ export const actions = {
   },
   /* fix */
   'w-del'(d) {
-    undoOrDelete(e => e.type === 'weight.set' && e.data.day === d.day, 'weight.del', { day: d.day }, 'Weigh-in removed');
+    // Every unsent weigh-in of that day goes; if the PC has one too, it gets the delete.
+    state.pending.filter(e => unsent(e) && e.type === 'weight.set' && e.data.day === d.day).forEach(e => dropPending(e.id));
+    if (view().weights[d.day] != null) emitUndoable('weight.del', { day: d.day }, 'Weigh-in removed'); else { haptic(); toast('Weigh-in removed'); }
   },
   'pr-del'(d) {
     undoOrDelete(e => e.type === 'skill.practice' && e.data.skill === d.skill && e.data.date === d.date, 'practice.del', { skill: d.skill, date: d.date }, 'Practice session removed');
@@ -638,7 +640,7 @@ export const actions = {
   'push-on'() { pushOn().then(() => topSheet()?.refresh()); },
   'push-off'() { pushOff().then(() => topSheet()?.refresh()); },
   np(d) {
-    const v = ['habits', 'vitals', 'rest', 'review'].includes(d.k) ? d.v === '1' : d.v;
+    const v = ['habits', 'vitals', 'rest', 'review', 'quests'].includes(d.k) ? d.v === '1' : d.v;
     haptic(); emit('push.prefs', { prefs: { [d.k]: v } });
   },
   theme(d) { state.settings.theme = d.v; applyTheme(); changed({ now: true }); },

@@ -101,7 +101,7 @@ function render() {
       <div class="ci-grid">${S.map(x => `<button class="ci-pill${x.taken ? ' on' : ''}" data-act="${x.taken ? 'dose-sheet' : 'ci-supp'}" data-k="${x.m.k}" data-v="${x.amt}" aria-label="${esc(x.m.name)}${x.taken ? ' — taken, open it' : ' — log ' + fmtN(x.amt) + ' ' + esc(x.m.unit)}">
         <span class="e">${x.taken ? icon('tick', 14, 3) : esc(x.m.icon || '💊')}</span><span class="t"><b>${esc(x.m.name)}</b><small>${x.taken ? (x.at ? 'taken ' + hm(x.at) : 'logged today') : fmtN(x.amt) + ' ' + esc(x.m.unit)}</small></span></button>`).join('')}</div>
       <button class="ci-more" data-act="ci-supp-open">All supplements ${icon('chev', 13)}</button>`
-    : `<p class="sub ci-p">Supplements you take on 3+ days a month show here, with your usual dose — one tap each, or all at once.</p><button class="ci-more" data-act="ci-supp-open">All supplements ${icon('chev', 13)}</button>`);
+    : `<p class="sub ci-p">Supplements you log on 3 or more days show here, with your usual dose — one tap each, or all at once.</p><button class="ci-more" data-act="ci-supp-open">All supplements ${icon('chev', 13)}</button>`);
 
   // Habits
   const FL = fromLogs(v, t), hs = L.orderHabits(v.habits);

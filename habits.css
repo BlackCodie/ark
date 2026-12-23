@@ -8,7 +8,7 @@
 .bd-row:active{transform:scale(.985)}
 .bd-ic{font-size:1.15rem;opacity:.9;text-align:center}
 .bd-tx{display:flex;flex-direction:column;min-width:0}
-.bd-tx b{font-size:1rem;font-weight:650;line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.bd-tx b{font-size:1rem;font-weight:650;line-height:1.25;padding-bottom:.1em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .bd-tx small{font-size:.72rem;color:var(--t3);margin-top:2px;font-family:var(--round)}
 .bd-bars{display:flex;gap:4px;align-items:center}
 .bd-bars i{width:9px;height:32px;border-radius:4px;background:rgba(255,255,255,.08)}
@@ -19,7 +19,12 @@
 .bd-chk.on{background:color-mix(in srgb,var(--hc) 45%,#fff)}
 .bd-row.pop .bd-chk{animation:bdPop .45s cubic-bezier(.3,1.6,.5,1)}
 @keyframes bdPop{0%{transform:scale(.7)}100%{transform:scale(1)}}
-html[data-theme="light"] .bd-bars i{background:rgba(0,0,0,.08)}
+html[data-theme="light"] .bd-bars i:not(.on){background:rgba(0,0,0,.08)}
+html[data-theme="light"] .hb-grid button:not(.on){background:rgba(0,0,0,.07)}
+html[data-theme="light"] .hb-grid button.sel{box-shadow:0 0 0 1.6px var(--t1)}
+html[data-theme="light"] .hb-chart .gl{stroke:rgba(0,0,0,.12)}
+html[data-theme="light"] .hb-st-r div{background:rgba(0,0,0,.06)}
+html[data-theme="light"] .hb-sl-lbl span{background:rgba(0,0,0,.07)}
 html[data-theme="light"] .bd-bars i.t:not(.on){box-shadow:inset 0 0 0 1.6px rgba(0,0,0,.45)}
 /* boards, reorder */
 .bd-chips{margin-top:-6px;margin-bottom:14px}
@@ -36,8 +41,8 @@ html[data-theme="light"] .bd-bars i.t:not(.on){box-shadow:inset 0 0 0 1.6px rgba
 .hb-map select.inp{width:44%;max-width:180px;height:40px;font-size:.88rem;padding:0 10px;flex:none}
 
 /* one habit */
-.hb-sheet .sheet-body{padding-bottom:0}
-.hb-page{position:relative}
+.sheet.full.hb-sheet .sheet-body{padding-bottom:0}   /* must beat .sheet.full .sheet-body, or the dock floats 150 px up */
+.hb-page{position:relative;padding-bottom:calc(10px + var(--safe-b,0px))}
 .hb-hero{border-radius:26px;padding:16px 16px 14px;background:linear-gradient(160deg,color-mix(in srgb,var(--hc) 34%,transparent),color-mix(in srgb,var(--hc) 10%,transparent));
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--hc) 40%,transparent)}
 .hb-heat{display:flex;gap:8px}
@@ -49,6 +54,13 @@ html[data-theme="light"] .bd-bars i.t:not(.on){box-shadow:inset 0 0 0 1.6px rgba
 .hb-grid button.sel{box-shadow:0 0 0 1.6px #fff}
 .hb-grid button.fut{opacity:.25}
 .hb-amt{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin-top:16px}
+.hb-dnr{display:flex;align-items:center;gap:2px;margin-left:-12px}
+.hb-dnr span{min-width:4.6em;text-align:center;white-space:nowrap}
+.hb-dn{width:36px;height:36px;margin:-8px 0;display:grid;place-items:center;color:var(--t2);position:relative;border-radius:50%}
+.hb-dn::after{content:"";position:absolute;inset:-4px}
+.hb-dn:first-child svg{transform:rotate(180deg)}
+.hb-dn:disabled{opacity:.3}
+.hb-dn:active{background:var(--fill-2)}
 .hb-amt-v{font-size:1.7rem;font-weight:700;line-height:1.1}
 .hb-amt-v small{font-size:.8rem;color:var(--t2);font-weight:600}
 .hb-slider{flex:1;max-width:58%}
@@ -81,7 +93,7 @@ html[data-theme="light"] .bd-bars i.t:not(.on){box-shadow:inset 0 0 0 1.6px rgba
 .hb-sr .ic{color:var(--t2);text-align:center}
 .hb-sr small{display:block;font-size:.72rem;color:var(--t3)}
 .hb-sr b{font-weight:500;color:var(--t2);font-family:var(--round)}
-.hb-dock{position:sticky;bottom:calc(10px + var(--safe-b,0px));display:flex;justify-content:space-between;align-items:center;margin-top:-70px;pointer-events:none;z-index:3}
+.hb-dock{position:sticky;bottom:calc(10px + var(--safe-b,0px));display:flex;justify-content:space-between;align-items:center;margin-top:20px;pointer-events:none;z-index:3}
 .hb-pill,.hb-plus{pointer-events:auto;background:rgba(40,40,44,.72);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.18)}
 .hb-pill{display:flex;border-radius:28px;padding:4px 8px}
 .hb-pill button{width:48px;height:46px;display:grid;place-items:center;color:var(--t1)}

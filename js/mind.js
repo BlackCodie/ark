@@ -34,13 +34,13 @@ export function mindInput(now = Date.now()) {
   hrvs.sort((a, c) => a - c);
   const axes = (v.endo && v.endo.axes) || [], sc = k => { const a = axes.find(x => x.k === k); return a ? a.score : undefined; };
   // consistency over 30 days
-  let med = 0, cold = 0, tr = 0; const beds = [];
+  let med = 0, cold = 0, tr = 0; const beds = [], own = (rawView().bio) || {};
   for (let i = 0; i < 30; i++) {
     const k = day(i), e = L.behaviourOn(k, v.habits, v.habitLog, v.dayRoutines || [], v.routineLog || {});
     if (e.meditation > 0) med++; if (e.cold > 0) cold++; if (trained(k)) tr++;
-    const bd = (v.bio[k] || {}).bed; if (typeof bd === 'number') beds.push(bd < 12 ? bd + 24 : bd);
+    const bd = (own[k] || {}).bed; if (typeof bd === 'number') beds.push(bd < 12 ? bd + 24 : bd);
   }
-  const sd = beds.length >= 4 ? Math.sqrt(beds.reduce((a, x, _, A) => a + (x - A.reduce((p, q) => p + q, 0) / A.length) ** 2, 0) / beds.length) : null;
+  const sd = beds.length >= 4 && new Set(beds).size > 1 ? Math.sqrt(beds.reduce((a, x, _, A) => a + (x - A.reduce((p, q) => p + q, 0) / A.length) ** 2, 0) / beds.length) : null;
   return {
     now, wake, bedtime: bedtimeTonight(), sleepHours,
     checkin: { mood: b.mood ?? null, energy: b.energy ?? null, stress: b.stress ?? null },
@@ -152,8 +152,8 @@ function alertChart(M) {
     ${best ? `<rect x="${X(best.from)}" y="2" width="${X(best.to) - X(best.from)}" height="${h - 18}" fill="rgba(64,200,224,.12)" rx="4"/>` : ''}
     ${cut && cut > x0 && cut < x1 ? `<line x1="${X(cut)}" x2="${X(cut)}" y1="2" y2="${h - 16}" stroke="#ff9f0a" stroke-width="1.2" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>` : ''}
     <path d="${line}" fill="none" stroke="#40c8e0" stroke-width="2.2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
-    ${now > x0 && now < x1 ? `<circle cx="${X(now)}" cy="${Y(M.alert.now)}" r="4" fill="#fff"/>` : ''}
-    ${hours.map(t => `<text x="${X(t).toFixed(1)}" y="${h - 2}" text-anchor="middle" font-size="9" fill="rgba(235,240,245,.45)" font-family="system-ui">${hm(t).slice(0, 2)}</text>`).join('')}</svg>`;
+    ${now > x0 && now < x1 ? `<circle cx="${X(now)}" cy="${Y(M.alert.now)}" r="4" fill="var(--t1)"/>` : ''}
+    ${hours.map(t => `<text x="${X(t).toFixed(1)}" y="${h - 2}" text-anchor="middle" font-size="9" fill="var(--t3)" font-family="system-ui">${hm(t).slice(0, 2)}</text>`).join('')}</svg>`;
 }
 
 /** Mental State on Body Arch. */
@@ -201,7 +201,7 @@ export function secMind(v) {
 /** One line for Today's list: focus now and the best window. */
 export function mindLine() {
   const M = mindNow(), A = M.alert;
-  return 'Focus ' + M.states.focus.v + ' now' + (A.best ? ' · best ' + hm(A.best.from) + '–' + hm(A.best.to) : '') + (A.caffeineCutoff ? ' · coffee by ' + hm(A.caffeineCutoff) : '');
+  return 'Focus ' + M.states.focus.v + ' now' + (A.best ? ' · best ' + hm(A.best.from) + '–' + hm(A.best.to) : '') + (A.caffeineCutoff ? (Date.now() > A.caffeineCutoff ? ' · coffee cut-off was ' : ' · coffee by ') + hm(A.caffeineCutoff) : '');
 }
 /** The small read-out for Today. */
 export function mindGlance() {

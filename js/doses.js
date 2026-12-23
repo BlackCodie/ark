@@ -8,7 +8,7 @@
    AMOUNTS, never lab measurements, and every screen says so.
    ══════════════════════════════════════════════════════════════════════ */
 import { inW } from './logui.js';
-import { L, state, view, rawView, emit, emitUndoable, dropPending, esc, icon, today, fmt1, uid, toast, haptic, openSheet, topSheet, closeSheet } from './core.js';
+import { L, state, view, rawView, emit, emitUndoable, dropPending, unsent, esc, icon, today, fmt1, dataKey, uid, toast, haptic, openSheet, topSheet, closeSheet } from './core.js';
 
 const H = 3600e3;
 export const hm = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -27,21 +27,29 @@ export function takenAt(k, t = today()) {
   return a.length ? Math.max(...a) : null;
 }
 /** What you take regularly: logged on 3+ different days in the last 30 (a dose or a day's total), most recent first.
+ *  They are the last 30 days on which you logged any, so a break does not empty the list; the order is by the last
+ *  day BEFORE today, so logging one does not move the next row away from your finger (logic/pk.ts regularsOf).
  *  Only real logs count — a carried day must not keep a supplement "regular" on its own. */
 export function regulars(v0 = view(), t = today()) {
   const D = v0.bioDefs; if (!D || !D.micros) return [];
   const v = v0.raw ? { bio: v0.raw.bio, doses: v0.raw.doses } : v0;
-  const last = {}, days = {}, cut = L.shiftDayKey(t, -30);
-  const saw = (k, day) => { if (!day || day > t) return; if (!last[k] || day > last[k]) last[k] = day; if (day >= cut) (days[k] = days[k] || new Set()).add(day); };
+  const all = {}, saw = (k, day) => { if (day && day <= t) (all[k] = all[k] || new Set()).add(day); };
   (v.doses || []).forEach(x => saw(x.k, dayOf(Date.parse(x.at))));
   Object.keys(v.bio || {}).forEach(day => { const mc = (v.bio[day] || {}).micros || {}; Object.keys(mc).forEach(k => { if (mc[k] > 0) saw(k, day); }); });
-  return D.micros.filter(m => days[m.k] && days[m.k].size >= 3).sort((x, y) => (last[y.k] || '').localeCompare(last[x.k] || ''));
+  return L.regularsOf(all, t).map(k => D.micros.find(m => m.k === k)).filter(Boolean);
 }
 /** What you usually take of it — remembered from the doses you logged (logic/pk.ts usualDose), or null. */
 export const usualOf = k => L.usualDose(k, rawView().doses || []);
 
-/** Where one nutrient stands now — the numbers the list rows and the sheet share. */
-export function standing(k, now = Date.now()) {
+/** Where one nutrient stands now — the numbers the list rows and the sheet share. Worked out once a minute per nutrient,
+ *  again when a dose, a lab result or your bedtime changes. */
+let stKey = '', stMemo = {};
+export function standing(k) {
+  const key = dataKey(/^(dose|bloodwork)/) + ':' + [doses().length, bedtimeTonight(), Math.floor(Date.now() / 60e3)].join(';');
+  if (key !== stKey) { stKey = key; stMemo = {}; }
+  return k in stMemo ? stMemo[k] : (stMemo[k] = standingNow(k, Date.now()));
+}
+function standingNow(k, now) {
   const P = L.pkNow(k, doses(), now);
   if (!P) return null;
   const sp = P.spec, out = { P, sp, line: '', sub: '', store: null, recent: false };
@@ -49,6 +57,8 @@ export function standing(k, now = Date.now()) {
   // Only what you logged is estimated. With no dose in the last 3 days nothing is claimed about your blood —
   // the "typical adult baseline" is not your number, and showing it read as if it were (2026-10-10).
   out.recent = doses().some(d => d.k === k && now - Date.parse(d.at) < 72 * H && now >= Date.parse(d.at));
+  // Minutes after a dose there is nothing to measure yet, but "None in you now" beside "400 mg, 15:20" reads as wrong.
+  const rising = P.peakAt && P.peakAt > now && doses().some(d => d.k === k && Date.parse(d.at) <= now && now - Date.parse(d.at) < 12 * H) ? 'Just taken — peaks ~' + hm(P.peakAt) : '';
   if (sp.where === 'gut') { out.line = 'Works in the gut — not absorbed'; return out; }
   if (sp.zeroOrder) {
     const g = P.inBody;
@@ -57,7 +67,7 @@ export function standing(k, now = Date.now()) {
     return out;
   }
   if (sp.where === 'body') {
-    out.line = P.inBody >= 0.5 ? `~${fmtAmt(P.inBody, u)} in your body now` : 'None in you now';
+    out.line = P.inBody >= 0.5 ? `~${fmtAmt(P.inBody, u)} in your body now` : rising || 'None in you now';
     if (k === 'caffeine') {
       const bed = bedtimeTonight(), atBed = L.amountAt('caffeine', doses(), bed);
       out.sub = P.inBody >= 0.5 ? `~${Math.round(atBed)} mg left at ${hm(bed)} bedtime` : '';
@@ -71,10 +81,10 @@ export function standing(k, now = Date.now()) {
     const extra = P.extraInBlood;
     // As a share of what the blood normally holds: "+1.7 mg" means nothing beside a ~290 mg pool (2026-10-24).
     const pct = P.pctOfBaseline, pctTxt = pct == null ? '' : pct < 0.1 ? ' (under 0.1 % of the usual ~' + fmtAmt(sp.baseline, u) + ')' : ' (+' + pct + ' % on the usual ~' + fmtAmt(sp.baseline, u) + ')';
-    out.line = extra >= sp.baseline * 0.005 ? `+${fmtAmt(extra, u)} in your blood now${pctTxt}` : 'Cleared — back to your usual level';
+    out.line = extra >= sp.baseline * 0.005 ? `+${fmtAmt(extra, u)} in your blood now${pctTxt}` : rising || 'Cleared — back to your usual level';
     out.sub = 'On top of what your body keeps from food, which ARK does not know.';
   } else {
-    out.line = P.extraInBlood >= 0.05 ? `~${fmtAmt(P.extraInBlood, u)} circulating from your doses` : 'Cleared — nothing circulating now';
+    out.line = P.extraInBlood >= 0.05 ? `~${fmtAmt(P.extraInBlood, u)} circulating from your doses` : rising || 'Cleared — nothing circulating now';
   }
   out.store = storeOf(k);
   return out;
@@ -153,7 +163,7 @@ function curveSvg(P) {
   const x0 = pts[0].t, x1 = pts[pts.length - 1].t;
   const X = t => pad + (t - x0) / (x1 - x0) * (W - 2 * pad), Y = v => h - 14 - v / hi * (h - 26);
   const line = pts.map((p, i) => (i ? 'L' : 'M') + X(p.t).toFixed(1) + ',' + Y(p.v).toFixed(1)).join(' ');
-  const ticks = [-6, 0, 6, 12, 18].map(o => { const t = now + o * H; return `<text x="${X(t).toFixed(1)}" y="${h - 1}" text-anchor="middle" font-size="9" fill="rgba(235,240,245,.45)" font-family="system-ui">${o === 0 ? 'now' : hm(t)}</text>`; }).join('');
+  const ticks = [-6, 0, 6, 12, 18].map(o => { const t = now + o * H; return `<text x="${X(t).toFixed(1)}" y="${h - 1}" text-anchor="middle" font-size="9" fill="var(--t3)" font-family="system-ui">${o === 0 ? 'now' : hm(t)}</text>`; }).join('');
   return `<svg viewBox="0 0 ${W} ${h}" style="width:100%;height:${h}px" preserveAspectRatio="none" role="img" aria-label="Estimated amount over the day">
     <path d="${line} L${X(x1)},${h - 14} L${X(x0)},${h - 14} Z" fill="rgba(64,200,224,.14)"/>
     <path d="${line}" fill="none" stroke="#40c8e0" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
@@ -171,7 +181,7 @@ function storeSpark(pts) {
     <path d="${line} L${X(x1)},${h - 12} L${X(x0)},${h - 12} Z" fill="rgba(48,209,88,.14)"/>
     <path d="${line}" fill="none" stroke="#30d158" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>
     <circle cx="${X(x1)}" cy="${Y(pts[pts.length - 1].v)}" r="3" fill="#30d158"/>
-    <text x="2" y="${h - 1}" font-size="9" fill="rgba(235,240,245,.45)" font-family="system-ui">30 days ago</text><text x="${W - 2}" y="${h - 1}" text-anchor="end" font-size="9" fill="rgba(235,240,245,.45)" font-family="system-ui">now</text></svg>`;
+    <text x="2" y="${h - 1}" font-size="9" fill="var(--t3)" font-family="system-ui">30 days ago</text><text x="${W - 2}" y="${h - 1}" text-anchor="end" font-size="9" fill="var(--t3)" font-family="system-ui">now</text></svg>`;
 }
 const trimN = n => String(+(+n).toFixed(3));
 const WHEN = [[0, 'Now'], [30, '30 min ago'], [60, '1 h ago'], [120, '2 h ago'], [240, '4 h ago']];
@@ -192,7 +202,7 @@ export function doseSheet(k, preset) {
       const saf = L.microSafety(k, todayAmt);
       const mine = doses().filter(x => x.k === k && dayOf(Date.parse(x.at)) === t).sort((a, b) => b.at.localeCompare(a.at));
       const dosed = doses().some(x => x.k === k && Date.now() - Date.parse(x.at) < 72 * 3600e3);
-      const pend = new Set(state.pending.filter(e => !e.seq && e.type === 'dose.add').map(e => e.data.dose.id));
+      const pend = new Set(state.pending.filter(e => unsent(e) && e.type === 'dose.add').map(e => e.data.dose.id));
       const nudge = Math.min(...(def.steps || [1]).filter(x => x > 0), u ? u.amount : Infinity);
       const amts = [...new Set([u && u.amount, ...(def.steps || []), def.goal].filter(x => x > 0))];
       // logging first: the amount you usually take, ready to go
@@ -253,7 +263,7 @@ export const actions = {
     ds.amt = amt; ds.custom = ''; const t = document.querySelector('[data-ds-time]'); if (t) t.value = '';
   },
   'ds-del'(d) {
-    const ev = state.pending.find(e => !e.seq && e.type === 'dose.add' && e.data.dose && e.data.dose.id === d.id);
+    const ev = state.pending.find(e => unsent(e) && e.type === 'dose.add' && e.data.dose && e.data.dose.id === d.id);
     if (ev) { dropPending(ev.id); toast('Dose removed'); return; }
     emitUndoable('dose.del', { id: d.id }, 'Dose deleted');
   },

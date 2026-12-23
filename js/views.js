@@ -5,11 +5,11 @@
    desktop computes something (readiness), the phone shows the desktop's value
    and says when it is waiting for a fresh one.
    ══════════════════════════════════════════════════════════════════════ */
-import { renderLab } from './system.js';
+import { renderLab, planNow } from './system.js';
 import { weatherLine } from './weather.js';
 import { fuelCard } from './daily.js';
 import {
-  L, state, view, rawView, emit, emitUndoable, uid, ago, openSheet, topSheet, closeSheet, changed, esc, icon, today, shiftDay, fmt1, fmtMins, fmtDay, daysBetween, homeMove, anywhere, caState, checkCa, onPublicCopy, pair,
+  L, state, view, rawView, emit, emitUndoable, unsent, uid, ago, openSheet, topSheet, closeSheet, changed, esc, icon, today, shiftDay, fmt1, fmtMins, fmtDay, daysBetween, homeMove, anywhere, caState, checkCa, onPublicCopy, pair,
   ringsSvg, ringSvg, sparkSvg, barsSvg, syncLabel, paired, haptic, toast, scheduleSync,
 } from './core.js';
 import { staleNote } from './more.js';
@@ -29,7 +29,7 @@ export const GROUPS = {
 export const MOODS = [['💀', 'Destroyed'], ['😮‍💨', 'Drained'], ['😐', 'Stable'], ['😤', 'Sharp'], ['🔥', 'Locked in'], ['⚡', 'Ascended']];
 const RECOVERY = {
   fresh: ['Recovering', '#ffb340'], recovering: ['Recovering', '#ffb340'], ready: ['Ready', '#30d158'],
-  detrained: ['Fading', '#ff6b5a'], untouched: ['Untrained', 'rgba(235,240,245,.4)'],
+  detrained: ['Fading', '#ff6b5a'], untouched: ['Untrained', 'var(--t3)'],
 };
 
 const C = { habits: '#30d158', train: '#ff9f0a', practice: '#40c8e0', goal: '#bf5af2', vitals: '#7d7aff' };
@@ -198,13 +198,10 @@ export function renderToday() {
       ? { ic: 'pencil', c: C.train, t: 'Editing a past workout', st: fmtDay(state.workout.edit.date, { weekday: 'long', day: 'numeric', month: 'short' }) + ' · not saved yet', act: 'open-workout' }
       : { ic: 'dumbbell', c: C.train, t: 'Workout in progress', st: 'Tap to continue', act: 'open-workout' });
   } else if (!todays.length) {
-    const tn = trainNext(v);
-    if (tn.length) {
-      const names = tn.map(m => GROUPS[m.group][0]).join(' · ');
-      const why = tn[0].state === 'detrained' ? 'Adaptation is fading — retrain first'
-        : tn[0].state === 'untouched' ? 'Never trained yet' : 'Recovered and under weekly target';
-      items.push({ ic: 'dumbbell', c: C.train, t: 'Train ' + names, st: why, act: 'start-suggested' });
-    } else if (!v.workouts.length) items.push({ ic: 'dumbbell', c: C.train, t: 'Log your first workout', st: 'Pick exercises as you go', act: 'start-empty' });
+    // The row starts the Train tab's plan, so it names that plan — it used to say "Back · Legs · Arms" and open a Pull day.
+    const P = v.workouts.length ? planNow(v) : null;
+    if (P && !P.rest && P.exercises.length) items.push({ ic: 'dumbbell', c: C.train, t: P.title, st: `Today's plan · ${P.sets} hard sets · ~${P.minutes} min`, act: 'start-suggested' });
+     else if (!v.workouts.length) items.push({ ic: 'dumbbell', c: C.train, t: 'Log your first workout', st: 'Pick exercises as you go', act: 'start-empty' });
   }
   if (!(rb.sleep > 0)) items.push({ ic: 'moon', c: C.vitals, t: 'Log sleep & energy', st: 'Ten seconds — it drives your readiness', act: 'vitals-sheet' });
   if (new Date().getDay() === 0 && (v.workouts.length || Object.keys(v.habitLog).length)) items.push({ ic: 'chart', c: '#bf5af2', t: 'Your week in review', st: 'What you did, next to last week', act: 'review-sheet' });
@@ -265,7 +262,7 @@ function dayHero(v, t, done, total, weekSessions, pm, s) {
     </div>
     <div class="dh-leg">
       <button data-act="tab" data-tab="habits" style="--c:${C.habits}"><b class="num">${done}<small>/${total}</small></b><span>Habits</span></button>
-      <button data-act="tab" data-tab="train" style="--c:${C.train}"><b class="num">${weekSessions}<small>/${wg}</small></b><span>Workouts · wk</span></button>
+      <button data-act="tab" data-tab="train" style="--c:${C.train}" aria-label="${weekSessions} of ${wg} workouts this week"><b class="num">${weekSessions}<small>/${wg}</small></b><span>Gym · week</span></button>
       <button data-act="practice-sheet" style="--c:${C.practice}"><b class="num">${pm}<small>/${pg}</small></b><span>Practice min</span></button>
     </div>
     ${streak > 1 ? `<div class="dh-streak">🔥 ${streak}-day habit streak${done ? '' : ' — tick one today to keep it'}</div>` : ''}
@@ -534,7 +531,7 @@ export function renderGrow() {
   if (!act.length && !other.length) return H + addG + `<div class="card frost empty">No goals yet. Add one above — it lands in ARK on your PC as well.</div>`;
   return H + addG + `<div class="stack">` + act.concat(other).map(g => {
     const col = pillarColor(g.cat || 'life', v), p = L.goalProgress(g, g.habitRate);
-    const due = g.due && g.status === 'active' ? (() => { const d = daysBetween(t, g.due); return d < 0 ? `<span class="tag" style="--c:#ff453a">${-d}d overdue</span>` : `<span class="tag" style="--c:${d <= 7 ? '#ffb340' : 'rgba(235,240,245,.6)'}">${d === 0 ? 'today' : d + 'd left'}</span>`; })() : '';
+    const due = g.due && g.status === 'active' ? (() => { const d = daysBetween(t, g.due); return d < 0 ? `<span class="tag" style="--c:#ff453a">${-d}d overdue</span>` : `<span class="tag" style="--c:${d <= 7 ? '#ffb340' : 'var(--t2)'}">${d === 0 ? 'today' : d + 'd left'}</span>`; })() : '';
     let ctrl = '';
     if (g.status === 'active' && g.type === 'numeric') ctrl = `<div class="stepper" style="justify-content:center;margin-top:12px">
       <button class="circle btn-glass" data-act="goal-step" data-goal="${esc(g.id)}" data-d="-1">${icon('minus', 18)}</button>
@@ -559,8 +556,11 @@ export function renderGrow() {
 /* ══════════════ actions ══════════════ */
 /** Vitals taps coalesce into one queued event per day while it is unsent. */
 export function bioPatch(day, fields) {
+  // A meal still waiting out its Undo is already counted in the total you are adding to: let it go first, or the PC
+  // would set the total and then add the meal on top (2026-12-23).
+  if ('prot' in fields || 'cal' in fields) state.pending.forEach(e => { if (e.hold && unsent(e) && /^meal\.(un)?eat$/.test(e.type) && e.data.day === day) e.hold = 0; });
   const last = state.pending[state.pending.length - 1];
-  if (last && !last.seq && last.type === 'bio.set' && last.data.day === day) {
+  if (last && unsent(last) && last.type === 'bio.set' && last.data.day === day) {
     Object.assign(last.data.fields, fields); changed({ now: true }); scheduleSync(1500);
   } else emit('bio.set', { day, fields });
 }

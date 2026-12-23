@@ -1,6 +1,6 @@
 /* ARK Mobile — bottom sheets: pairing, sync & settings, and the quick logs. */
 import {
-  L, state, view, emit, changed, esc, icon, today, shiftDay, fmt1, fmtDay, fmtMins, ago,
+  L, state, view, emit, dropPending, changed, esc, icon, today, shiftDay, fmt1, fmtDay, fmtMins, ago,
   openSheet, closeSheet, topSheet, toast, haptic, pair, unpair, syncNow, syncLabel, hubBase, syncState, pcAsOf, pcAgeMin, onPublicCopy } from './core.js';
 import { pillarColor, journalRow, MOODS } from './views.js';
 import { logRows, meter, moodRow, ENERGY_WORDS } from './logui.js';
@@ -74,7 +74,7 @@ async function qrScan() {
         cx.drawImage(video, (vw - side) / 2, (vh - side) / 2, side, side, 0, 0, sz, sz);
         const hit = jsQR(cx.getImageData(0, 0, sz, sz).data, sz, sz, { inversionAttempts: 'attemptBoth' });
         const m = hit && /#relay=([\w-]+)/.exec(hit.data);
-        if (m) { qrStop(); haptic(); location.hash = 'relay=' + m[1]; location.reload(); return; }
+        if (m) { qrStop(); haptic(); try { sessionStorage.setItem('ark-scan', '1'); } catch (e) { /* private mode */ } location.hash = 'relay=' + m[1]; location.reload(); return; }
         if (hit && pairMsg !== WRONG_QR) { pairMsg = WRONG_QR; changed(); }
       }
       requestAnimationFrame(tick);
@@ -127,7 +127,7 @@ export function syncSheet() {
         <button class="li" data-act="notify-sheet" style="--c:#ff453a"><span class="ic">${icon('bell', 18)}</span><span class="tx"><div class="tt">Notifications</div>
           <div class="st">${state.push.on ? 'On — habits, vitals, weigh-in, rest timer' : 'Reminders sent by your PC'}</div></span><span class="chev">${icon('chev', 16)}</span></button>
         <button class="li" data-act="health-sheet" style="--c:#ff375f"><span class="ic">${icon('heart', 18)}</span><span class="tx"><div class="tt">Apple Health</div>
-          <div class="st">${view().health ? 'Last import ' + esc(ago(Date.parse(view().health.ts))) : 'Sleep, HR, HRV, steps, weight via a Shortcut'}</div></span><span class="chev">${icon('chev', 16)}</span></button>
+          <div class="st">${view().health ? 'Last import ' + esc(ago(Date.parse(view().health.ts))) : 'Import sleep, heart rate, steps, weight'}</div></span><span class="chev">${icon('chev', 16)}</span></button>
         <button class="li" data-act="body-profile" style="--c:#30d158"><span class="ic">${icon('scale', 18)}</span><span class="tx"><div class="tt">Body profile</div>
           <div class="st">Birthday, height, sex, body fat — set once</div></span><span class="chev">${icon('chev', 16)}</span></button>
         <button class="li" data-act="strong-import" style="--c:#0a84ff"><span class="ic">${icon('dumbbell', 18)}</span><span class="tx"><div class="tt">Import from Strong</div>
@@ -179,6 +179,12 @@ export function weighSheet() {
   });
 }
 
+/** Save a weigh-in. Undo puts back what that day had before, not an empty day (2026-12-23). */
+export function saveWeigh(day, kg) {
+  const prev = view().weights[day], id = emit('weight.set', { day, kg });
+  toast('⚖ ' + fmt1(kg) + ' kg saved', 'Undo', () => { if (!dropPending(id)) { if (prev != null) emit('weight.set', { day, kg: prev }); else emit('weight.del', { day }); } });
+}
+
 /* ── vitals ── */
 export function vitalsSheet() {
   openSheet({ id: 'vitals', title: 'Vitals · ' + fmtDay(today(), { weekday: 'long' }), render: () => {
@@ -191,40 +197,52 @@ export function vitalsSheet() {
 }
 
 /* ── practice ── */
-let pSkill = null, pMins = 20, pNote = '';
+let pSkill = null, pMins = 20, pNote = '', pCustom = '';
+const pTime = () => Number(pCustom) > 0 ? Math.round(Number(pCustom)) : pMins;
+const pSaveTxt = () => { const c = view().skills.find(s => s.id === pSkill); return 'Save ' + fmtMins(pTime()) + (c ? ' of ' + c.name : ''); };
 export function practiceSheet(skill) {
   const v = view(), sk = v.skills.filter(s => s.status !== 'archived');
   if (!sk.length) { toast('Add a skill in ARK on your PC first'); return; }
   pSkill = skill && sk.some(s => s.id === skill) ? skill : sk.slice().sort((a, b) => (b.last || '').localeCompare(a.last || ''))[0].id;
-  pMins = 20; pNote = '';
-  openSheet({
+  pMins = 20; pCustom = '';
+  const sh = openSheet({
     id: 'practice', title: 'Log practice',
     render: () => {
       const cur = view().skills.find(s => s.id === pSkill);
       return `<div class="eyebrow" style="margin-bottom:8px">Skill</div>
         <div class="chips" style="margin-bottom:18px">${sk.map(s => `<button class="chip ${s.id === pSkill ? 'on' : ''}" style="--accent:${pillarColor(s.cat)}" data-act="p-skill" data-id="${esc(s.id)}">${esc(s.name)}</button>`).join('')}</div>
         <div class="eyebrow" style="margin-bottom:8px">Duration</div>
-        <div class="chips" style="margin-bottom:10px">${[10, 15, 20, 30, 45, 60, 90].map(m => `<button class="chip ${pMins === m ? 'on' : ''}" data-act="p-mins" data-m="${m}">${m < 60 ? m + 'm' : m / 60 + 'h'}</button>`).join('')}</div>
-        <input class="inp num" type="number" inputmode="numeric" min="1" max="720" placeholder="Other — minutes" data-p-mins style="margin-bottom:14px">
+        <div class="chips" style="margin-bottom:10px">${[10, 15, 20, 30, 45, 60, 90].map(m => `<button class="chip ${!(Number(pCustom) > 0) && pMins === m ? 'on' : ''}" data-act="p-mins" data-m="${m}">${m < 60 ? m + 'm' : m / 60 + 'h'}</button>`).join('')}</div>
+        <input class="inp num" type="number" inputmode="numeric" min="1" max="720" placeholder="Other — minutes" value="${esc(pCustom)}" data-p-mins style="margin-bottom:14px">
         <textarea class="inp" placeholder="What did you work on? (optional)" data-p-note maxlength="400">${esc(pNote)}</textarea>
-        <button class="btn btn-prominent block" style="margin-top:14px" data-act="p-save">Save ${fmtMins(pMins)}${cur ? ' of ' + esc(cur.name) : ''}</button>
-        ${cur ? `<p class="sub" style="text-align:center;margin-top:12px">${cur.count} sessions · ${fmtMins(cur.mins)} so far</p>` : ''}
+        <button class="btn btn-prominent block" style="margin-top:14px" data-act="p-save">${esc(pSaveTxt())}</button>
+        ${cur ? `<p class="sub" style="text-align:center;margin-top:12px">${cur.count} session${cur.count === 1 ? '' : 's'} · ${fmtMins(cur.mins)} so far</p>` : ''}
         ${practiceList(pSkill)}`;
     },
+  });
+  sh.el.addEventListener('input', e => {
+    if (e.target.matches('[data-p-note]')) pNote = e.target.value;
+    if (!e.target.matches('[data-p-mins]')) return;
+    pCustom = e.target.value;
+    const b = sh.el.querySelector('[data-act="p-save"]'); if (b) b.textContent = pSaveTxt();
+    sh.el.querySelectorAll('[data-act="p-mins"]').forEach(c => c.classList.toggle('on', !(Number(pCustom) > 0) && Number(c.dataset.m) === pMins));
   });
 }
 
 /* ── note ── */
-let nCat = 'log';
+let nCat = 'log', nText = '';
 export function noteSheet() {
-  nCat = 'log';
-  openSheet({
+  if (!nText.trim()) nCat = 'log';
+  const s = openSheet({
     id: 'note', title: 'New note',
     render: () => `<div class="seg" style="margin-bottom:14px">${[['log', 'Log'], ['win', 'Win'], ['lesson', 'Lesson'], ['idea', 'Idea']].map(c =>
       `<button class="${nCat === c[0] ? 'on' : ''}" data-act="n-cat" data-c="${c[0]}">${c[1]}</button>`).join('')}</div>
-      <textarea class="inp" data-n-text placeholder="What happened?" maxlength="2000" style="min-height:150px"></textarea>
+      <textarea class="inp" data-n-text placeholder="What happened?" maxlength="2000" style="min-height:150px">${esc(nText)}</textarea>
       <button class="btn btn-prominent block" style="margin-top:14px;--accent:#ffb340" data-act="n-save">Add to Journal</button>`,
+    // A stray tap above the sheet used to throw a half-written note away.
+    onClose: () => { if (nText.trim()) toast('Draft kept — open New note to finish it'); },
   });
+  s.el.addEventListener('input', e => { if (e.target.matches('[data-n-text]')) nText = e.target.value; });
   setTimeout(() => document.querySelector('[data-n-text]')?.focus(), 450);
 }
 
@@ -273,29 +291,26 @@ export const actions = {
   'w-save'() {
     const kg = Math.round(wDraft * 10) / 10;
     if (!(kg >= 30 && kg <= 250)) { toast('Enter a weight between 30 and 250 kg'); return; }
-    emit('weight.set', { day: wDay, kg }); closeSheet(topSheet()); haptic();
-    toast('⚖ ' + fmt1(kg) + ' kg saved', 'Undo', () => emit('weight.del', { day: wDay }));
+    saveWeigh(wDay, kg); closeSheet(topSheet()); haptic();
   },
   'vitals-sheet'() { vitalsSheet(); },
   'practice-sheet'(d) { practiceSheet(d.skill); },
-  'p-skill'(d) { pSkill = d.id; savePNote(); topSheet()?.refresh(); },
-  'p-mins'(d) { pMins = Number(d.m); savePNote(); topSheet()?.refresh(); },
+  'p-skill'(d) { pSkill = d.id; topSheet()?.refresh(); },
+  'p-mins'(d) { pMins = Number(d.m); pCustom = ''; topSheet()?.refresh(); },
   'p-save'() {
-    savePNote();
-    const custom = Number(document.querySelector('[data-p-mins]')?.value);
-    const mins = custom > 0 ? Math.round(custom) : pMins;
+    const mins = pTime();
     if (!(mins > 0 && mins <= 720)) { toast('Minutes must be between 1 and 720'); return; }
     emit('skill.practice', { skill: pSkill, mins, note: pNote.trim(), date: new Date().toISOString() });
+    pNote = ''; pCustom = '';
     closeSheet(topSheet()); haptic(); toast('Practice saved · ' + fmtMins(mins));
   },
   'note-sheet'() { noteSheet(); },
-  'n-cat'(d) { const t = document.querySelector('[data-n-text]')?.value || ''; nCat = d.c; topSheet()?.refresh(); const el = document.querySelector('[data-n-text]'); if (el) el.value = t; },
+  'n-cat'(d) { nCat = d.c; topSheet()?.refresh(); },
   'n-save'() {
     const text = (document.querySelector('[data-n-text]')?.value || '').trim();
     if (!text) { toast('Write something first'); return; }
-    emit('note.add', { text, cat: nCat }); closeSheet(topSheet()); haptic(); toast('Added to your Journal');
+    nText = ''; emit('note.add', { text, cat: nCat }); closeSheet(topSheet()); haptic(); toast('Added to your Journal');
   },
 };
-function savePNote() { const el = document.querySelector('[data-p-note]'); if (el) pNote = el.value; }
 /** The weigh-in field and the steppers edit the same draft. */
 export function onWeighInput(el) { const n = parseFloat(String(el.value).replace(',', '.')); if (isFinite(n)) wDraft = n; }

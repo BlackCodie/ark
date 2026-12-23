@@ -1,6 +1,6 @@
 /* ARK Mobile — boot, navigation, event wiring. */
 import {
-  state, changed, onChange, icon, esc, syncNow, scheduleSync, syncLabel, closeSheet, topSheet, refreshSheets, paired, haptic, toast, applyTheme, L, onPublicCopy } from './core.js';
+  state, changed, onChange, icon, esc, syncNow, scheduleSync, syncLabel, closeSheet, topSheet, refreshSheets, paired, haptic, toast, applyTheme, L, onPublicCopy, saveWaiting } from './core.js';
 import { renderToday, renderHabits, renderGrow, actions as viewActions, onTaskInput } from './views.js';
 import { renderTrain, actions as trainActions, onSetInput, pickerSearch, restTick, openWorkout, onPlatesInput, onStrongFile } from './train.js';
 import { actions as sheetActions, onWeighInput } from './sheets.js';
@@ -210,6 +210,8 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-task-in]')) { e.preventDefault(); ACT['task-add'](); return; }
   if (e.target.matches && e.target.matches('[data-task-title]') && onTaskInput(e.target, e)) return;
   if (onWeatherKey(e)) return;
+  // Return closes the keyboard in a one-line field — it did nothing, and the exercise search stayed covered.
+  if (e.key === 'Enter' && e.target.matches && e.target.matches('input:not([data-task-in]):not([data-wx-q])')) { e.preventDefault(); e.target.blur(); return; }
   if (e.key === 'Escape' && topSheet()) closeSheet(topSheet());
   // Non-button controls (the figure's muscles) answer Enter and Space like buttons.
   const t = e.target;
@@ -230,14 +232,18 @@ document.addEventListener('keydown', e => {
   const rl = /[#&]relay=([\w-]+)/.exec(location.hash);
   const rp = rl && L.relayUnpack(rl[1]);
   if (rp) {
-    const again = state.relay && state.relay.key === rp.k && state.relay.token === rp.t;
+    // After "Disconnect this phone" the same QR code must connect again — but the Home Screen icon carries that link
+    // too, so opening the app on its own asks first instead of undoing the disconnect. The in-app scanner is a yes.
+    let scanned = false; try { scanned = sessionStorage.getItem('ark-scan') === '1'; sessionStorage.removeItem('ark-scan'); } catch (e) { /* private mode */ }
+    const same = state.relay && state.relay.key === rp.k && state.relay.token === rp.t;
+    const again = same && (!!state.token || (state.unlinked && !scanned && !confirm('This phone was disconnected from ARK. Connect it again?')));
     // A link can come from anyone. Moving an existing connection to a different repository would send
     // everything logged from then on to whoever made the link, so that one case asks first.
     const moved = state.relay && state.relay.repo !== rp.r
       && !confirm('This link connects ARK to a different sync repository (' + rp.r + ').\n\nOnly continue if you just scanned the QR code on YOUR PC.');
     if (!again && !moved) {
       state.relay = { repo: rp.r, token: rp.t, key: rp.k, sent: null, etag: null };
-      state.token = 'relay'; state.hub = null; state.qrCode = null; state.lastError = null;
+      state.token = 'relay'; state.unlinked = false; state.hub = null; state.qrCode = null; state.lastError = null;
       changed({ now: true });
       setTimeout(() => { syncNow(); toast('Connected to ARK ✓'); }, 300);
     }
@@ -256,7 +262,7 @@ document.addEventListener('keydown', e => {
    come along, so it asked for a code again. The only thing that does come along is the address it was
    added from (or the manifest's start_url on newer iOS), so while connected, both carry #relay=. */
 function carryRelay() {
-  if (!state.relay) return;
+  if (!state.relay || !state.token) return;
   const hash = '#relay=' + L.relayPack({ r: state.relay.repo, t: state.relay.token, k: state.relay.key });
   if (location.hash !== hash) history.replaceState(null, '', location.pathname + location.search + hash);
   const base = new URL('./', location.href).href;
@@ -285,8 +291,10 @@ if ('serviceWorker' in navigator) {
 /* ── lifecycle ── */
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') { onVisible(); syncNow(); restTick(); dataRev++; render(); }
-  else onHidden();
+  else { saveWaiting(); onHidden(); }
 });
+// iOS may pause or end the app before the 250 ms save timer runs — the last number typed in a set was lost (2026-12-23).
+window.addEventListener('pagehide', saveWaiting);
 // While you are looking: every 20 s, and the moment you come back to the app (2026-10-31: was every 45 s).
 setInterval(() => { if (document.visibilityState === 'visible' && state.token) syncNow(); }, 20000);
 window.addEventListener('online', () => scheduleSync(300));

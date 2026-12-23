@@ -37,7 +37,7 @@ export function reviewSheet(back = 0) {
         <button class="${which === 1 ? 'on' : ''}" data-act="review-week" data-b="1">Last week</button></div>
         <div class="sub" style="text-align:center;margin:-2px 0 14px">${range}${which === 0 ? ` · ${R.days} of 7 days so far` : ''}</div>`;
       if (which === 0) { try { H += systemReportHtml(R); } catch (e) { console.error('[report]', e); } }
-      if (R.empty) return H + `<div class="card frost empty">Nothing was logged this week. One workout, one habit or one weigh-in and this page starts filling in — with your own numbers only.</div>`;
+      if (R.empty) return H + `<div class="card frost empty">Nothing was logged ${which === 0 ? 'this' : 'that'} week.${which === 0 ? ' One workout, one habit or one weigh-in and this page starts filling in — with your own numbers only.' : ''}</div>`;
 
       const W = R.workouts;
       H += `<section class="card frost rv"><div class="rv-h"><span class="ic" style="--c:#ff9f0a">${icon('dumbbell', 18)}</span><b>Training</b></div>

@@ -8,7 +8,7 @@
    sleep and light. logic/labs.ts translates each daily state into the units
    its blood test reports (ng/dL, µg/dL…) — an estimate, labelled as one.
    ══════════════════════════════════════════════════════════════════════ */
-import { L, state, view, esc, icon, today, fmtDay, haptic, openSheet, topSheet } from './core.js';
+import { L, state, view, esc, icon, today, fmtDay, dataKey, haptic, openSheet, topSheet } from './core.js';
 import { bedtimeTonight } from './doses.js';
 
 const H = 3600e3;
@@ -34,7 +34,7 @@ const PLAIN = {
   'anabolic drive': 'Building signal (training, protein, energy)',
   'catabolic pressure': 'Breakdown pressure (calorie deficit, overreaching)',
   'energy availability': 'Energy available (food vs what you burn)',
-  'autonomic balance': 'Rest-and-recover balance (HRV)',
+  'autonomic balance': 'Rest-and-recover balance',
   'aromatase activity': 'Testosterone → estradiol conversion (body fat)',
   'body fat load': 'Body fat (from your profile or scale)',
   'protein supply': 'Protein supply (protein you eat)',
@@ -46,6 +46,15 @@ function plain(label) {
   const base = PLAIN[m[2].toLowerCase()] || (m[2].charAt(0).toUpperCase() + m[2].slice(1));
   return base + ' — ' + m[1].toLowerCase();
 }
+/* What each internal state is read from. When the main reading is in the hormone's own "not logged" list, the state is
+   the model's assumption, and the sheet says so instead of naming it as a reason you gave it (2026-12-23). */
+const READ_FROM = {
+  'circadian alignment': ['Sleep duration', 'Sleep consistency'], 'recovery debt': ['Sleep duration'], 'autonomic balance': ['HRV'],
+  'stress adaptation': ['Stress'], 'stress load': ['Stress'], 'protein supply': ['Protein intake'], 'energy availability': ['Calorie intake'], 'anabolic drive': ['Training volume'],
+};
+const assumed = (label, missing) => { const m = /^(High|Low) (.+)$/.exec(label || ''), need = m && READ_FROM[m[2].toLowerCase()];
+  return !!need && need.some(x => (missing || []).includes(x)); };
+const lcMissing = x => /^(HRV|VO₂max)/.test(x) ? x : x.toLowerCase();
 export const statusText = s => s ? s.charAt(0) + s.slice(1).toLowerCase() : '';
 
 /* ── inputs for the hourly layer, from the snapshot ── */
@@ -55,9 +64,9 @@ function clockToday(day0, h, prevEvening) {
 }
 let cache = null, cacheKey = '';
 export function hormoneDay() {
-  const v = view(), key = (v.rev || 0) + ':' + state.pending.length + ':' + Math.floor(Date.now() / 300e3);
+  const v = view(), t = today(), b = v.bio[t] || {}, axes = (v.endo && v.endo.axes) || [];
+  const key = dataKey(/^(workout|dose|habit|routine|profile)/) + ':' + [b.wake, b.bed, b.sleep, b.daylight, b.stress, (v.doses || []).length, bedtimeTonight(), Math.floor(Date.now() / 300e3)].join(';');
   if (cache && cacheKey === key) return cache;
-  const t = today(), b = v.bio[t] || {}, axes = (v.endo && v.endo.axes) || [];
   const d0 = new Date(); d0.setHours(0, 0, 0, 0); const day0 = d0.getTime();
   const wake = clockToday(day0, b.wake, false) ?? day0 + 7 * H;
   const sleepOnset = clockToday(day0, b.bed, true) ?? (b.sleep ? wake - b.sleep * H - 0.25 * H : day0 - 1 * H);
@@ -85,7 +94,7 @@ function spark(pts, color) {
   const X = t => (t - x0) / (x1 - x0) * W, Y = v => h - 2 - v / 100 * (h - 4);
   const now = Date.now();
   return `<svg class="hspark" viewBox="0 0 ${W} ${h}" aria-hidden="true"><path d="${pts.map((p, i) => (i ? 'L' : 'M') + X(p.t).toFixed(1) + ',' + Y(p.v).toFixed(1)).join(' ')}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-    ${now > x0 && now < x1 ? `<circle cx="${X(now).toFixed(1)}" cy="${Y(pts[Math.round((now - x0) / (x1 - x0) * (pts.length - 1))].v).toFixed(1)}" r="2.4" fill="#fff"/>` : ''}</svg>`;
+    ${now > x0 && now < x1 ? `<circle cx="${X(now).toFixed(1)}" cy="${Y(pts[Math.round((now - x0) / (x1 - x0) * (pts.length - 1))].v).toFixed(1)}" r="2.4" fill="var(--t1)"/>` : ''}</svg>`;
 }
 const EV_ICON = { wake: '☀️', sleep: '🌙', train: '🏋️', caffeine: '☕', alcohol: '🍺' };
 function dayChart(k, D, color, band) {
@@ -104,9 +113,9 @@ function dayChart(k, D, color, band) {
     ${[25, 50, 75].map(g => `<line x1="6" x2="${W - 6}" y1="${Y(g)}" y2="${Y(g)}" stroke="rgba(255,255,255,${g === 50 ? .12 : .05})" stroke-dasharray="${g === 50 ? '' : '2 4'}"/>`).join('')}
     <path d="${line} L${X(x1)},${h - bot} L${X(x0)},${h - bot} Z" fill="${color}" opacity=".12"/>
     <path d="${line}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round"/>
-    ${now > x0 && now < x1 ? `<line x1="${X(now)}" x2="${X(now)}" y1="${top - 4}" y2="${h - bot}" stroke="rgba(255,255,255,.55)" stroke-dasharray="3 3"/><circle cx="${X(now)}" cy="${Y(D.out.now[k])}" r="4.5" fill="#fff" stroke="${color}" stroke-width="2"/>` : ''}
+    ${now > x0 && now < x1 ? `<line x1="${X(now)}" x2="${X(now)}" y1="${top - 4}" y2="${h - bot}" stroke="rgba(255,255,255,.55)" stroke-dasharray="3 3"/><circle cx="${X(now)}" cy="${Y(D.out.now[k])}" r="4.5" fill="var(--t1)" stroke="${color}" stroke-width="2"/>` : ''}
     ${ev.filter(e => e.t >= x0 && e.t <= x1).map(e => `<text x="${X(e.t).toFixed(1)}" y="13" text-anchor="middle" font-size="11">${EV_ICON[e.kind]}</text>`).join('')}
-    ${hours.map(t => `<text x="${X(t).toFixed(1)}" y="${h - 5}" text-anchor="${t === x0 ? 'start' : t === x1 ? 'end' : 'middle'}" font-size="10" fill="rgba(235,240,245,.45)" font-family="system-ui">${t === x1 ? '24:00' : hm(t)}</text>`).join('')}
+    ${hours.map(t => `<text x="${X(t).toFixed(1)}" y="${h - 5}" text-anchor="${t === x0 ? 'start' : t === x1 ? 'end' : 'middle'}" font-size="10" fill="var(--t3)" font-family="system-ui">${t === x1 ? '24:00' : hm(t)}</text>`).join('')}
   </svg>`;
 }
 function histChart(a, color, band) {
@@ -122,8 +131,8 @@ function histChart(a, color, band) {
     <line x1="${X(hs.length - 1)}" x2="${X(hs.length - 1)}" y1="${Y(a.hi)}" y2="${Y(a.lo)}" stroke="${color}" stroke-width="6" stroke-linecap="round" opacity=".3"/>
     <path d="${line}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round"/>
     ${hs.map((p, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(p[1]).toFixed(1)}" r="${i === hs.length - 1 ? 3.5 : 1.8}" fill="${color}"/>`).join('')}
-    <text x="6" y="${h - 5}" font-size="10" fill="rgba(235,240,245,.45)" font-family="system-ui">${lab(0)}</text>
-    <text x="${W - 6}" y="${h - 5}" text-anchor="end" font-size="10" fill="rgba(235,240,245,.45)" font-family="system-ui">today</text>
+    <text x="6" y="${h - 5}" font-size="10" fill="var(--t3)" font-family="system-ui">${lab(0)}</text>
+    <text x="${W - 6}" y="${h - 5}" text-anchor="end" font-size="10" fill="var(--t3)" font-family="system-ui">today</text>
   </svg>`;
 }
 
@@ -138,7 +147,7 @@ function labHistChart(E, a, color) {
   const f = x => E.kind === 'output' ? Math.round(x) + '%' : Number(x).toFixed(E.digits);
   const line = ser.map((p, i) => (i ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(p.v).toFixed(1)).join(' ');
   const lab = i => fmtDay(ser[i].date, { day: 'numeric', month: 'short' });
-  const yl = (v, txt) => `<text x="${left - 4}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end" font-size="9.5" fill="rgba(235,240,245,.45)" font-family="system-ui">${txt}</text>`;
+  const yl = (v, txt) => `<text x="${left - 4}" y="${(Y(v) + 3).toFixed(1)}" text-anchor="end" font-size="9.5" fill="var(--t3)" font-family="system-ui">${txt}</text>`;
   return `<svg class="hchart" viewBox="0 0 ${W} ${h}" role="img" aria-label="Daily estimate in ${esc(E.unit || 'HOMA-IR')}, last ${ser.length} days">
     <rect x="${left}" y="${Y(E.typical.hi).toFixed(1)}" width="${W - left - 6}" height="${(Y(E.typical.lo) - Y(E.typical.hi)).toFixed(1)}" fill="rgba(255,255,255,.05)"/>
     <line x1="${left}" x2="${W - 6}" y1="${Y(E.typical.value).toFixed(1)}" y2="${Y(E.typical.value).toFixed(1)}" stroke="rgba(255,255,255,.18)" stroke-dasharray="3 4"/>
@@ -146,8 +155,8 @@ function labHistChart(E, a, color) {
     <line x1="${X(ser.length - 1)}" x2="${X(ser.length - 1)}" y1="${Y(E.hi).toFixed(1)}" y2="${Y(E.lo).toFixed(1)}" stroke="${color}" stroke-width="6" stroke-linecap="round" opacity=".3"/>
     <path d="${line}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round"/>
     ${ser.map((p, i) => `<circle cx="${X(i).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="${i === ser.length - 1 ? 3.5 : 1.8}" fill="${color}"/>`).join('')}
-    <text x="${left}" y="${h - 5}" font-size="10" fill="rgba(235,240,245,.45)" font-family="system-ui">${lab(0)}</text>
-    <text x="${W - 6}" y="${h - 5}" text-anchor="end" font-size="10" fill="rgba(235,240,245,.45)" font-family="system-ui">today</text>
+    <text x="${left}" y="${h - 5}" font-size="10" fill="var(--t3)" font-family="system-ui">${lab(0)}</text>
+    <text x="${W - 6}" y="${h - 5}" text-anchor="end" font-size="10" fill="var(--t3)" font-family="system-ui">today</text>
   </svg>`;
 }
 
@@ -170,9 +179,9 @@ function labScale(E, color) {
     <rect x="4" y="9" width="${W - 8}" height="6" rx="3" fill="rgba(255,255,255,.06)"/>
     <rect x="${X(E.typical.lo).toFixed(1)}" y="9" width="${(X(E.typical.hi) - X(E.typical.lo)).toFixed(1)}" height="6" rx="3" fill="rgba(255,255,255,.16)"/>
     <rect x="${X(E.lo).toFixed(1)}" y="7" width="${Math.max(2, X(E.hi) - X(E.lo)).toFixed(1)}" height="10" rx="5" fill="${color}" opacity=".35"/>
-    <circle cx="${X(E.value).toFixed(1)}" cy="12" r="5.5" fill="#fff" stroke="${color}" stroke-width="2.5"/>
-    <text x="${X(E.typical.lo).toFixed(1)}" y="31" text-anchor="middle" font-size="10" fill="rgba(235,240,245,.5)" font-family="system-ui">${fmt(E.typical.lo)}</text>
-    <text x="${X(E.typical.hi).toFixed(1)}" y="31" text-anchor="middle" font-size="10" fill="rgba(235,240,245,.5)" font-family="system-ui">${fmt(E.typical.hi)}</text>
+    <circle cx="${X(E.value).toFixed(1)}" cy="12" r="5.5" fill="var(--t1)" stroke="${color}" stroke-width="2.5"/>
+    <text x="${X(E.typical.lo).toFixed(1)}" y="31" text-anchor="middle" font-size="10" fill="var(--t3)" font-family="system-ui">${fmt(E.typical.lo)}</text>
+    <text x="${X(E.typical.hi).toFixed(1)}" y="31" text-anchor="middle" font-size="10" fill="var(--t3)" font-family="system-ui">${fmt(E.typical.hi)}</text>
   </svg>`;
 }
 function labCard(v, a, D) {
@@ -222,7 +231,7 @@ export function hormoneRows(v) {
       : `<b class="num" style="color:${a.color}">${isNaN(now) ? a.score : now}</b><small>now</small>`;
     return `<button class="li hrow" data-act="hormone" data-k="${a.k}" style="--c:${a.color}">
       <span class="ic" style="--c:${a.c}">${a.ic}</span>
-      <span class="tx"><div class="tt">${esc(info[0])}</div><div class="st"><span style="color:${a.color}">${esc(statusText(a.status))}</span> · score ${a.score} ${tr}</div></span>
+      <span class="tx"><div class="tt">${esc(info[0])}</div><div class="st"><span style="color:${a.color}">${esc(statusText(a.status))}</span> · score&nbsp;${a.score}&nbsp;${tr}</div></span>
       ${spark(D.out.points[a.k], a.c)}
       <span class="hnow">${big}</span></button>`;
   }).join('')}</section>`;
@@ -243,7 +252,7 @@ function hormoneSheet(k) {
       const E = labFor(v, a), dp = E && E.kind !== 'none' ? Object.fromEntries(E.drivers.map(d => [d.label, d.pct])) : {};
       const uAt = t => { const x = labNow(E, D, k, t); return x == null ? '' : ` (≈ ${Number(x).toFixed(E.digits)} ${esc(unitOf(E))})`; };
       const dpTxt = l => dp[l] === undefined || Math.abs(dp[l]) < 0.005 ? '' : `<b class="num">≈ ${pctTxt(dp[l])}${E.k === 'insulinSensitivity' ? ' HOMA' : ''}</b>`;
-      const drv = (list, title, col) => (list || []).length ? `<div class="hdh" style="color:${col}">${title}</div>` + list.map(x => `<div class="hd"><span style="color:${col}">●</span><span>${esc(plain(x.label))}</span>${dpTxt(x.label)}</div>`).join('') : '';
+      const drv = (list, title, col) => (list || []).length ? `<div class="hdh" style="color:${col}">${title}</div>` + list.map(x => `<div class="hd"><span style="color:${col}">●</span><span>${esc(plain(x.label))}${assumed(x.label, a.missing) ? ' <small class="sub">assumed · not logged</small>' : ''}</span>${dpTxt(x.label)}</div>`).join('') : '';
       return `<div class="hhead" style="--c:${a.color}">
           <div><div class="eyebrow">Now · ${hm(Date.now())}</div><div class="hbig num">${isNaN(now) ? a.score : now}</div></div>
           <div class="hsum"><span class="tag" style="--c:${a.color}">${esc(statusText(a.status))}</span>
@@ -262,7 +271,7 @@ function hormoneSheet(k) {
           ${drv(a.pos, 'Raising it', '#30d158')}${drv(a.neg, 'Lowering it', '#ff6b5a')}</section>` : ''}
         ${labs ? `<div class="grp-h">Your lab result</div><section class="card frost tight"><b>${esc(labs.latest.marker)} ${esc(String(labs.latest.value))} ${esc(labs.latest.unit || '')}</b>
           <div class="sub">${fmtDay(labs.latest.date, { day: 'numeric', month: 'short', year: 'numeric' })} · ${E && E.anchored ? 'anchors the blood-level estimate above' : 'shown beside the estimate'}; it never changes the 0–100 score</div></section>` : ''}
-        <div class="hconf"><span>Confidence <b style="color:${cw[1]}">${cw[0]}</b></span>${(a.missing || []).filter(x => !/^(alcohol|illness|nicotine)$/i.test(x)).length ? `<span class="sub">Log ${esc((a.missing || []).filter(x => !/^(alcohol|illness|nicotine)$/i.test(x)).slice(0, 3).join(', ').toLowerCase())} to sharpen it</span>` : ''}</div>
+        <div class="hconf"><span>Confidence <b style="color:${cw[1]}">${cw[0]}</b></span>${(a.missing || []).filter(x => !/^(alcohol|illness|nicotine)$/i.test(x)).length ? `<span class="sub">Log ${esc((a.missing || []).filter(x => !/^(alcohol|illness|nicotine)$/i.test(x)).slice(0, 3).map(lcMissing).join(', '))} to sharpen it</span>` : ''}</div>
         <p class="sub" style="line-height:1.5;margin:10px 0 0">The 0–100 score is the engine's estimate of physiological state; the blood level places it on published ranges for men your age. Both are estimates from your logs, not measurements — only a blood test gives your actual number. The hourly shape uses typical body-clock rhythms and today's events.</p>`;
     },
   });

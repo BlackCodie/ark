@@ -28,10 +28,21 @@ export function fmtMins(m) {
   const h = Math.floor(m / 60), r = m % 60;
   return r ? `${h} h ${r} min` : `${h} h`;
 }
-export function fmtDay(k, opts = { weekday: 'short', day: 'numeric', month: 'short' }) {
+// One formatter per style: building a new one for each of a habit page's 126 days took most of its opening time.
+const DAY_FMT = { weekday: 'short', day: 'numeric', month: 'short' }, dayFmts = new Map();
+export function fmtDay(k, opts = DAY_FMT) {
+  const key = opts === DAY_FMT ? '' : JSON.stringify(opts);
+  let f = dayFmts.get(key); if (!f) dayFmts.set(key, f = new Intl.DateTimeFormat('en-GB', opts));
   const [y, m, d] = k.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString('en-GB', opts);
+  const x = new Date(y, m - 1, d);
+  return isNaN(x) ? 'Invalid Date' : f.format(x);
 }
+/** Which snapshot the app stands on, plus the queued changes a computation reads. Caches keyed on it survive logs that do
+ *  not matter to them: pending.length alone made a glass of water recompute the hormone curves and every supplement. */
+export const dataKey = re => {
+  const s = state.snapshot || {};
+  return [today(), s.rev || 0, s.generated || '', state.pending.filter(e => re.test(e.type)).map(e => e.id).join(',')].join('|');
+};
 export function ago(ts) {
   if (!ts) return 'never';
   const s = Math.round((Date.now() - ts) / 1000);
@@ -79,10 +90,13 @@ export function changed(opts = {}) {
   listeners.forEach(fn => fn(opts));
 }
 export function save() {
-  clearTimeout(saveTm);
+  clearTimeout(saveTm); saveTm = null;
   try { localStorage.setItem(KEY, JSON.stringify(state)); }
   catch (e) { toast('Could not save on this phone — storage is full'); }
 }
+/** Leaving the page: write only what is still waiting. An idle copy (a second tab, an old window) that wrote its state
+ *  on the way out would put yesterday's data over what the live one saved. */
+export const saveWaiting = () => { if (saveTm !== null) save(); };
 /** The phone's view of your data: last snapshot + queued changes, made live (below). Rebuilt when anything changes
  *  and once a minute, so carried doses arrive at their clock time and muscles move through recovery on time. */
 export function view() {
@@ -151,9 +165,13 @@ export function emitMany(list) {
   changed({ now: true });
   scheduleSync(1200);
 }
+/** Has this change never left the phone? Through GitHub an event gets no sequence number, so `sent` marks it the moment
+ *  an upload starts. Only an unsent change may be edited or dropped: once uploaded, the PC may already have applied it
+ *  by its id — changing it then lost the later taps, and dropping it let a deleted entry come back (2026-12-23). */
+export const unsent = e => !e.seq && !e.sent;
 /** Take back a queued change that has not left the phone. False if it already has. */
 export function dropPending(id) {
-  const i = state.pending.findIndex(e => e.id === id && !e.seq);
+  const i = state.pending.findIndex(e => e.id === id && unsent(e));
   if (i < 0) return false;
   state.pending.splice(i, 1);
   changed({ now: true });
@@ -214,7 +232,9 @@ export async function syncNow({ keepalive = false } = {}) {
     const held = state.pending.filter(e => !e.seq && e.hold > now);
     if (held.length) scheduleSync(Math.min(...held.map(e => e.hold)) - now + 300);
     if (state.relay) { ok = await relaySync(now); return ok; }
-    const events = state.pending.filter(e => !e.seq && !(e.hold > now)).map(({ id, ts, type, data }) => ({ id, ts, type, data }));
+    const out = state.pending.filter(e => !e.seq && !(e.hold > now));
+    const events = out.map(({ id, ts, type, data }) => ({ id, ts, type, data }));
+    out.forEach(e => { e.sent = true; });
     const { status, json } = await post('/api/sync', {
       device: state.device, name: state.deviceName,
       haveRev: (state.snapshot && state.snapshot.rev) || 0, events,
@@ -293,9 +313,11 @@ export async function checkCa() {
 async function relaySync(now) {
   const R = state.relay, c = { repo: R.repo, token: R.token };
   try {
-    const events = state.pending.filter(e => !(e.hold > now)).map(({ id, ts, type, data }) => ({ id, ts, type, data }));
+    const out = state.pending.filter(e => !(e.hold > now));
+    const events = out.map(({ id, ts, type, data }) => ({ id, ts, type, data }));
     const sig = JSON.stringify(events);
     if (sig !== R.sent && (events.length || R.sent)) {
+      out.forEach(e => { e.sent = true; });
       await L.relayWrite(c, 'phone-' + state.device, 'inbox.json', await L.relayEncrypt(R.key, { events, name: state.deviceName }));
       R.sent = sig;
     }
@@ -343,6 +365,8 @@ export async function pair(code, hub) {
   }
 }
 export function unpair() {
+  if (state.relay) { state.unlinked = true; state.relay.sent = null; state.relay.etag = null; }
+  if (/[#&]relay=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
   state.token = null; state.snapshot = null; state.lastSync = 0; state.lastError = null;
   changed({ now: true });
 }
@@ -488,15 +512,19 @@ export function openSheet({ id, title, render, full = false, left = null, right 
   el.dataset.sheet = id || '';
   root.append(bg, el);
   const s = { id, el, bg, render, onClose, full, title, left, right };
-  s.refresh = () => {
+  s.refresh = opt => {
     const body = el.querySelector('.sheet-body');
     const top = body ? body.scrollTop : 0;
+    const typed = opt && opt.keep ? typedIn(el) : null, headY = headTop(el);
     el.innerHTML = '<div class="grab"></div><header class="sheet-h">'
       + (s.left || '<span style="width:44px"></span>')
       + '<h3>' + esc(s.title || '') + '</h3>'
       + (s.right || '<button class="circle sm btn-glass" data-act="sheet-close" aria-label="Close">' + icon('x', 16) + '</button>')
       + '</header><div class="sheet-body">' + render() + '</div>';
-    const nb = el.querySelector('.sheet-body'); if (nb) nb.scrollTop = top;
+    // The rest bar appearing above the sets pushed the set you had just ticked away from your finger.
+    const nb = el.querySelector('.sheet-body'), shift = headY === null ? 0 : (headTop(el) ?? headY) - headY;
+    if (nb) nb.scrollTop = Math.max(0, top + shift);
+    if (typed) putBack(el, typed);
   };
   s.close = () => closeSheet(s);
   s.refresh();
@@ -507,19 +535,32 @@ export function openSheet({ id, title, render, full = false, left = null, right 
   dragToDismiss(s);
   return s;
 }
+const headTop = el => { const h = el.querySelector('.wo-head'); return h ? h.offsetTop : null; };
+/* Text typed but not saved lives only in the field. A redraw you did not ask for (a sync landing) used to wipe it, so it
+   is carried across — unless the fresh field holds another value, which means the data behind it changed (2026-12-23). */
+const TYPED = 'textarea:not([readonly]),input:not([readonly]):not([type=range]):not([type=file]):not([type=checkbox]):not([type=radio])';
+const fieldKey = e => e.tagName + '|' + e.id + '|' + JSON.stringify(e.dataset);
+function typedIn(el) {
+  return [...el.querySelectorAll(TYPED)].filter(e => e.value !== e.defaultValue).map(e => ({ k: fieldKey(e), v: e.value, was: e.defaultValue }));
+}
+function putBack(el, list) {
+  if (!list.length) return;
+  const now = [...el.querySelectorAll(TYPED)];
+  list.forEach(x => { const e = now.find(n => fieldKey(n) === x.k); if (e && e.defaultValue === x.was) e.value = x.v; });
+}
 export function topSheet() { return sheetStack[sheetStack.length - 1] || null; }
 /** Redraw open sheets - but never one you are typing in; that would drop the keyboard. */
 export function refreshSheets() {
   const a = document.activeElement, typing = a && /INPUT|TEXTAREA/.test(a.tagName);
   sheetStack.forEach(s => {
     if (typing && s.el.contains(a)) { s.dirty = true; return; }
-    s.dirty = false; s.refresh();
+    s.dirty = false; s.refresh({ keep: true });
   });
 }
 document.addEventListener("focusout", () => setTimeout(() => {
   const a = document.activeElement;
   if (a && /INPUT|TEXTAREA/.test(a.tagName)) return;
-  sheetStack.forEach(s => { if (s.dirty) { s.dirty = false; s.refresh(); } });
+  sheetStack.forEach(s => { if (s.dirty) { s.dirty = false; s.refresh({ keep: true }); } });
 }, 0));
 export function closeSheet(s = topSheet()) {
   if (!s) return;
@@ -540,18 +581,20 @@ function dragToDismiss(s) {
     // sheet jumped sideways by half its width the moment a swipe began (2026-10-30).
     centred = window.matchMedia('(min-width:700px)').matches;
     y0 = e.clientY; dy = 0; s.el.style.transition = 'none';
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
   });
-  window.addEventListener('pointermove', e => {
+  const move = e => {
     if (y0 === null) return;
     dy = Math.max(0, e.clientY - y0);
     s.el.style.transform = (centred ? 'translateX(-50%) ' : '') + `translateY(${dy}px)`;
-  });
-  const end = () => {
+  };
+  const end = e => {
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
     if (y0 === null) return;
+    if (e.type === 'pointercancel') dy = 0;
     y0 = null; s.el.style.transition = ''; s.el.style.transform = '';
     if (dy > 110) s.close();
   };
-  window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
 }
 
 /* ── icons (SF-Symbol-like line icons) ── */
@@ -644,12 +687,13 @@ export function sparkSvg(points, color = 'var(--accent)', h = 64) {
 }
 export function barsSvg(vals, color = 'var(--accent)', h = 70, labels = []) {
   const W = 320, n = vals.length, hi = Math.max(1, ...vals), bw = W / n;
-  let s = `<svg viewBox="0 0 ${W} ${h + 16}" style="width:100%;height:${h + 16}px" preserveAspectRatio="none">`;
+  let s = `<svg viewBox="0 0 ${W} ${h + 2}" style="display:block;width:100%;height:${h + 2}px" preserveAspectRatio="none">`;
   vals.forEach((v, i) => {
     const bh = v > 0 ? Math.max(3, v / hi * h) : 0;
     s += `<rect x="${(i * bw + bw * .2).toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${(bw * .6).toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${color}" opacity="${i === n - 1 ? 1 : .55}"/>`;
     if (!v) s += `<rect x="${(i * bw + bw * .2).toFixed(1)}" y="${h - 2}" width="${(bw * .6).toFixed(1)}" height="2" rx="1" fill="rgba(255,255,255,.12)"/>`;
-    if (labels[i]) s += `<text x="${(i * bw + bw / 2).toFixed(1)}" y="${h + 13}" text-anchor="middle" font-size="9.5" fill="rgba(235,240,245,.4)" font-family="system-ui">${labels[i]}</text>`;
   });
-  return s + '</svg>';
+  s += '</svg>';
+  // Labels sit under the drawing as text: inside it they were stretched with the bars on an iPad.
+  return labels.length ? s + `<div class="bars-l" style="grid-template-columns:repeat(${n},1fr)">${vals.map((_, i) => `<span>${labels[i] || ''}</span>`).join('')}</div>` : s;
 }

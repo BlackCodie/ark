@@ -110,10 +110,12 @@ function pageHtml() {
   const lo = h.amin != null ? h.amin : 0, hi = h.amax != null ? h.amax : 10, st = h.astep || (hi - lo <= 10 ? 0.5 : 1);
   const heat = `<div class="hb-heat"><div class="hb-wd">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(n => `<span>${n}</span>`).join('')}</div>
     <div class="hb-grid">${S.heatmap.map(col => `<div>${col.map(cell => `<button class="${cell.on ? 'on' : ''}${cell.day === d ? ' sel' : ''}${cell.future ? ' fut' : ''}" ${cell.future ? 'disabled' : `data-act="hb-day" data-day="${cell.day}"`} aria-label="${fmtDay(cell.day)}${cell.on ? ' — done' : ''}"></button>`).join('')}</div>`).join('')}</div></div>`;
-  const amountRow = u ? `<div class="hb-amt"><div><div class="sub">${esc(dayLabel(d))}</div><div class="hb-amt-v num"><span data-hb-amtv>${amt == null ? (doneOn(v, h.id, d) ? '✓' : '—') : num(amt)}</span> <small>${esc(u)}</small></div></div>
+  const step = (n, l) => { const k = shiftDay(d, n), off = k > t; return `<button class="hb-dn" ${off ? 'disabled' : `data-act="hb-day" data-day="${k}"`} aria-label="${l}">${icon('chev', 15)}</button>`; };
+  const dayRow = `<div class="sub hb-dnr">${step(-1, 'Previous day')}<span>${esc(dayLabel(d))}</span>${step(1, 'Next day')}</div>`;
+  const amountRow = u ? `<div class="hb-amt"><div>${dayRow}<div class="hb-amt-v num"><span data-hb-amtv>${amt == null ? (doneOn(v, h.id, d) ? '✓' : '—') : num(amt)}</span> <small>${esc(u)}</small></div></div>
       <div class="hb-slider"><div class="hb-sl-lbl"><span>${num(lo)}</span><span>${num(hi)}</span></div>
         <input type="range" min="${lo}" max="${hi}" step="${st}" value="${amt == null ? lo : Math.min(hi, Math.max(lo, amt))}" data-hb-amt aria-label="Amount for ${esc(dayLabel(d))}"></div></div>`
-    : `<div class="hb-amt"><div><div class="sub">${esc(dayLabel(d))}</div><div class="hb-amt-v">${doneOn(v, h.id, d) ? 'Done' : 'Not done'}</div></div>
+    : `<div class="hb-amt"><div>${dayRow}<div class="hb-amt-v">${doneOn(v, h.id, d) ? 'Done' : 'Not done'}</div></div>
       <button class="btn sm ${doneOn(v, h.id, d) ? 'btn-glass' : 'btn-prominent'}" style="--accent:${c}" data-act="hb-toggle-day" data-day="${d}">${doneOn(v, h.id, d) ? 'Undo' : 'Check in'}</button></div>`;
   const wk = S.weekdayAvg, wmax = Math.max(1e-9, ...wk.map(z => z || 0));
   const avgCard = u ? `<section class="hb-card"><div class="hb-k">${icon('chart', 13)} AVERAGE AMOUNT</div>
@@ -221,6 +223,7 @@ function checkinsSheet(id) {
   const x = habit(id); if (!x) return;
   openSheet({
     id: 'hb-checkins', title: 'Check-ins',
+    left: `<button class="circle sm btn-glass" data-act="sheet-close" aria-label="Close">${icon('x', 16)}</button>`,
     right: `<button class="circle sm btn-glass" data-act="hb-new-check" aria-label="Add a check-in">${icon('plus', 18, 2.2)}</button>`,
     render: () => {
       const C = allCheckins(x.h), u = x.h.unit || '';
@@ -260,7 +263,7 @@ function journalSheet(id) {
     id: 'hb-journal', title: 'Journal',
     render: () => {
       const notes = allCheckins(x.h).filter(c => c.note && (!q || c.note.toLowerCase().includes(q)));
-      return `<input class="inp" type="search" placeholder="Search" data-hb-jq value="${esc(q)}" style="margin-bottom:12px">` + (notes.length
+      return `<input class="inp" type="search" placeholder="Search" enterkeyhint="search" data-hb-jq value="${esc(q)}" style="margin-bottom:12px">` + (notes.length
         ? `<section class="list frost">${notes.map(c => `<button class="li" data-act="hb-edit-check" data-cid="${esc(c.id)}"><span class="tx"><div class="tt">${esc(c.note)}</div><div class="st">${fmtDay(c.day, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}${c.at ? ' · ' + hhmm(c.at) : ''}</div></span></button>`).join('')}</section>`
         : `<div class="empty" style="padding:40px 10px">${icon('book', 40)}<br><b>Journal</b><br>Notes you add to check-ins on this habit${q ? ' — none match' : ''}.</div>`);
     },
